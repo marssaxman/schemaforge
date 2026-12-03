@@ -2,7 +2,7 @@ use crate::backend::sqlite::{
     compile_create_table_sql, compile_insert_proc_sql, compile_plan_to_sql,
 };
 use crate::error::Error;
-use crate::ir;
+use crate::frontend;
 use crate::ir::schema::{ProcIr, QueryIr, ResolvedSchema};
 use crate::lower::{lower_queries, LoweredQuery};
 use crate::plan::ColumnId;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub fn build(input: &Path) -> Result<PathBuf, Error> {
     let input_text = fs::read_to_string(input)?;
-    let ast = ir::ast::parse_kdl(&input_text)?;
+    let ast = frontend::parse_ast_for_path(input, &input_text)?;
     let schema = crate::passes::resolve::run(&ast)?;
     let lowered = lower_queries(&schema)?;
 

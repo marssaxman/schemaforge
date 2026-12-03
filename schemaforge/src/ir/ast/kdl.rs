@@ -6,18 +6,27 @@ use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 
 pub fn parse_kdl(src: &str) -> Result<AstSchema, Error> {
     let doc: KdlDocument = src.parse()?;
+    let mut schema_name = None;
     let mut tables = Vec::new();
     let mut procs = Vec::new();
     let mut queries = Vec::new();
 
     for node in doc.nodes() {
         match node.name().value() {
+            "schema" => {
+                let name = parse_schema_decl(node)?;
+                if schema_name.replace(name).is_some() {
+                    return Err(Error::Parse(
+                        "duplicate root 'schema' node".to_string(),
+                    ));
+                }
+            }
             "table" => tables.push(parse_table(node)?),
             "proc" => procs.push(parse_proc(node)?),
             "query" => queries.push(parse_query(node)?),
             other => {
                 return Err(Error::Parse(format!(
-                "unknown root node '{}', expected 'table', 'proc', or 'query'",
+                "unknown root node '{}', expected 'schema', 'table', 'proc', or 'query'",
                 other
             )))
             }
@@ -25,6 +34,7 @@ pub fn parse_kdl(src: &str) -> Result<AstSchema, Error> {
     }
 
     Ok(AstSchema {
+        schema_name,
         tables,
         procs,
         queries,
@@ -42,6 +52,10 @@ pub fn print_kdl(value: &AstSchema) -> String {
     queries.sort_by(|a, b| a.name.cmp(&b.name));
 
     let mut out = String::new();
+
+    if let Some(name) = &value.schema_name {
+        out.push_str(&format!("schema \"{}\"\n", escape(name)));
+    }
 
     for table in tables {
         let mut fields = table.fields.clone();
@@ -106,6 +120,17 @@ pub fn print_kdl(value: &AstSchema) -> String {
     }
 
     out
+}
+
+fn parse_schema_decl(node: &KdlNode) -> Result<String, Error> {
+    let name = expect_single_string_value(node, "schema")?;
+    ensure_no_properties(node, "schema")?;
+    if node.children().is_some() {
+        return Err(Error::Parse(
+            "'schema' node does not support children".to_string(),
+        ));
+    }
+    Ok(name)
 }
 
 fn parse_table(node: &KdlNode) -> Result<AstTable, Error> {

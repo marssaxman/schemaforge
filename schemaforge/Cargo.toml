@@ -5,4 +5,5 @@ edition = "2021"
 
 [dependencies]
 kdl = "4"
+logos = "0.14"
 thiserror = "1"

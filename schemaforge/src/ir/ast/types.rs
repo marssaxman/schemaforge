@@ -1,5 +1,6 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AstSchema {
+    pub schema_name: Option<String>,
     pub tables: Vec<AstTable>,
     pub procs: Vec<AstProc>,
     pub queries: Vec<AstQuery>,

@@ -1,0 +1,17 @@
+schema people_demo
+
+table people {
+  id: i64
+  name: text
+  age: i64
+}
+
+proc insert_person into people (
+  id: i64
+  name: text
+  age: i64
+)
+
+query list_names_and_ids from people {
+  project name id
+}
