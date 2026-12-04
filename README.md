@@ -19,6 +19,12 @@ Persistence, network access, migration, and ad-hoc queries are all out of
 scope for this tool.
 
 
+## Design examples
+
+The [case studies](examples/case-studies/README.md) trace ten small in-memory
+stores in C++ and Rust projects. Each includes a schema sketch, caller-visible
+behavior, and a question for the language design.
+
 ## Quickstart
 
 List passes:
