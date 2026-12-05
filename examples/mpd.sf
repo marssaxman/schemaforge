@@ -1,0 +1,68 @@
+// Candidate based on mpd.md. Entry IDs distinguish repeated songs.
+schema music_queue;
+
+table Entry {
+  id: i64,
+  song: text,
+  position: i64,
+  playback_rank: i64,
+  unique (id),
+  unique (position),
+  unique (playback_rank),
+}
+
+proc append(id: i64, song: text, position: i64, playback_rank: i64) {
+  insert Entry {
+    id = id, song = song, position = position, playback_rank = playback_rank
+  };
+}
+
+query visible_order() -> seq<i64> {
+  from entry in Entry
+  order by entry.position asc
+  select entry.id
+}
+
+query playback_order() -> seq<i64> {
+  from entry in Entry
+  order by entry.playback_rank asc
+  select entry.id
+}
+
+query position_of(id: i64) -> optional<i64> {
+  from entry in Entry
+  where entry.id == id
+  select maybe_one entry.position
+}
+
+proc move_position(src: i64, dst: i64) {
+  update Entry as entry
+    set position =
+      if entry.position == src then dst
+      else if src < entry.position and entry.position <= dst
+        then entry.position - 1
+      else if dst <= entry.position and entry.position < src
+        then entry.position + 1
+      else entry.position;
+}
+
+proc delete_entry(id: i64) {
+  let old_position = require position_of(id);
+  let old_rank = require playback_rank_of(id);
+  delete Entry as entry where entry.id == id;
+  update Entry as entry
+    where entry.position > old_position
+    set position = entry.position - 1;
+  update Entry as entry
+    where entry.playback_rank > old_rank
+    set playback_rank = entry.playback_rank - 1;
+}
+
+query playback_rank_of(id: i64) -> optional<i64> {
+  from entry in Entry
+  where entry.id == id
+  select maybe_one entry.playback_rank
+}
+
+// TODO: Allocate entry IDs, validate bounds, and accept a playback
+// permutation while preserving the unique rank constraint.

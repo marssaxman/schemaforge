@@ -1,0 +1,39 @@
+// Candidate based on libtorrent.md.
+schema piece_availability;
+
+table Piece {
+  number: i64,
+  unique (number),
+}
+
+table Has {
+  peer: i64,
+  piece: i64,
+  unique (peer, piece),
+}
+
+proc add_piece(number: i64) {
+  insert Piece { number = number };
+}
+
+proc report_piece(peer: i64, piece: i64) {
+  insert Has { peer = peer, piece = piece };
+}
+
+proc report_all(peer: i64) {
+  insert Has (
+    from piece in Piece
+    select { peer = peer, piece = piece.number }
+  );
+}
+
+proc withdraw_piece(peer: i64, piece: i64) {
+  delete Has as entry where entry.peer == peer and entry.piece == piece;
+}
+
+proc peer_leaves(peer: i64) {
+  delete Has as entry where entry.peer == peer;
+}
+
+// TODO: Return counts for every piece, including zero. This requires
+// correlated aggregation.

@@ -1,0 +1,51 @@
+// Candidate based on codespan.md. The host supplies UTF-8 byte lengths
+// and line starts, derived from the source text.
+schema source_lines;
+
+opaque Source;
+
+table File {
+  id: i64,
+  name: text,
+  byte_length: i64,
+  source: Source,
+  unique (id),
+}
+
+table Line {
+  file: i64,
+  ordinal: i64,
+  start: i64,
+  unique (file, ordinal),
+  unique (file, start),
+}
+
+proc add_file(id: i64, name: text, byte_length: i64, source: Source) {
+  insert File { id = id, name = name, byte_length = byte_length, source = source };
+}
+
+proc add_line(file: i64, ordinal: i64, start: i64) {
+  insert Line { file = file, ordinal = ordinal, start = start };
+}
+
+query line_index(file: i64, byte: i64) -> optional<i64> {
+  from line in Line
+  where line.file == file and line.start <= byte
+  order by line.start desc
+  select first line.ordinal
+}
+
+query line_start(file: i64, ordinal: i64) -> optional<i64> {
+  from line in Line
+  where line.file == file and line.ordinal == ordinal
+  select maybe_one line.start
+}
+
+query file_length(id: i64) -> optional<i64> {
+  from file in File
+  where file.id == id
+  select maybe_one file.byte_length
+}
+
+// TODO: Add the file and all its lines atomically, allocate its ID, and
+// return the range of a line with distinct missing-file and bad-line errors.

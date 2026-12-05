@@ -1,0 +1,42 @@
+// Candidate based on leveldb.md. Each pin refers to an entry incarnation.
+schema cache;
+
+opaque Payload;
+
+table Entry {
+  id: i64,
+  payload: Payload,
+  charge: i64,
+  last_unused: i64,
+  unique (id),
+}
+
+table Current {
+  key: text,
+  entry: i64,
+  unique (key),
+  unique (entry),
+}
+
+table Pin {
+  id: i64,
+  entry: i64,
+  unique (id),
+}
+
+query current_entry(key: text) -> optional<i64> {
+  from binding in Current
+  where binding.key == key
+  select maybe_one binding.entry
+}
+
+query pinned_entry(pin: i64) -> optional<i64> {
+  from binding in Pin
+  where binding.id == pin
+  select maybe_one binding.entry
+}
+
+// TODO: Insert and replace key bindings, acquire and release pins, erase,
+// evict unpinned entries by last-unused order, and return payloads when
+// their entry is reclaimed. Specify how callers read pinned payloads across
+// mutations and how host cleanup runs after successful reclamation.

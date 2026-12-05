@@ -3,8 +3,14 @@
 Each link opens a workload with its upstream implementation, a small logical
 schema, and a sequence of calls with expected answers. The schemas are design
 sketches. The traces use invented data and describe observations you can
-replay against a proposed API. [people.sf](../people.sf) shows the syntax
+replay against a proposed API. [people.sf](../../examples/people.sf) shows the syntax
 that the current compiler accepts.
+
+Each study also has a same-named `.sf` candidate in the examples directory.
+These files contain the parts that can currently be sketched in the draft
+grammar, with TODO comments for operations and semantics still under design.
+They are inputs for language design and future compiler tests. The current
+parser accepts the older syntax in `people.sf`.
 
 The source links point to the releases inspected. The codespan trace was
 replayed against its released Rust module. The other traces were checked
@@ -13,16 +19,16 @@ they exercise the behavior.
 
 | Workload | Operation to try in a design review | Contract it exercises |
 | --- | --- | --- |
-| [Cataclysm creature tracker](cataclysm.md) · C++ | Swap the occupants of two occupied squares | Uniqueness across a multi-row edit, temporary IDs |
-| [codespan-reporting source lines](codespan.md) · Rust | Find the line containing an offset at end of file | Ordered lookup within a parent, empty ranges |
-| [Cargo resolved dependencies](cargo.md) · Rust | Ask why one package depends on another | Grouped results, multiple declarations per pair, alternate views |
-| [Dear ImGui selection](imgui.md) · C++ | Select a range, reorder the view, then deselect one item | View positions, persistent IDs, ordered batch effects |
-| [rust-analyzer VFS](vfs.md) · Rust | Delete and recreate a file between drains | Identity across absence, coalesced changes, consuming reads |
-| [ripgrep ignore rules](ripgrep.md) · Rust | Explain which of several matching rules wins | Precedence, host predicates, provenance |
-| [Music Player Daemon queue](mpd.md) · C++ | Move one of two copies of the same song | Occurrence identity and independent permutations |
-| [libtorrent piece availability](libtorrent.md) · C++ | Withdraw one piece from a peer that had every piece | Bulk changes, zero counts, compressed aggregates |
-| [Ninja pools](ninja.md) · C++ | Finish a failed job while another waits for its slot | Ordered admission, reservation lifetime, aggregate bounds |
-| [LevelDB cache](leveldb.md) · C++ | Replace a key while a reader holds the old entry | Membership, handle lifetime, delayed destruction |
+| [Cataclysm creature tracker](cataclysm.md) · [schema](../../examples/cataclysm.sf) · C++ | Swap the occupants of two occupied squares | Uniqueness across a multi-row edit, temporary IDs |
+| [codespan-reporting source lines](codespan.md) · [schema](../../examples/codespan.sf) · Rust | Find the line containing an offset at end of file | Ordered lookup within a parent, empty ranges |
+| [Cargo resolved dependencies](cargo.md) · [schema](../../examples/cargo.sf) · Rust | Ask why one package depends on another | Grouped results, multiple declarations per pair, alternate views |
+| [Dear ImGui selection](imgui.md) · [schema](../../examples/imgui.sf) · C++ | Select a range, reorder the view, then deselect one item | View positions, persistent IDs, ordered batch effects |
+| [rust-analyzer VFS](vfs.md) · [schema](../../examples/vfs.sf) · Rust | Delete and recreate a file between drains | Identity across absence, coalesced changes, consuming reads |
+| [ripgrep ignore rules](ripgrep.md) · [schema](../../examples/ripgrep.sf) · Rust | Explain which of several matching rules wins | Precedence, host predicates, provenance |
+| [Music Player Daemon queue](mpd.md) · [schema](../../examples/mpd.sf) · C++ | Move one of two copies of the same song | Occurrence identity and independent permutations |
+| [libtorrent piece availability](libtorrent.md) · [schema](../../examples/libtorrent.sf) · C++ | Withdraw one piece from a peer that had every piece | Bulk changes, zero counts, compressed aggregates |
+| [Ninja pools](ninja.md) · [schema](../../examples/ninja.sf) · C++ | Finish a failed job while another waits for its slot | Ordered admission, reservation lifetime, aggregate bounds |
+| [LevelDB cache](leveldb.md) · [schema](../../examples/leveldb.sf) · C++ | Replace a key while a reader holds the old entry | Membership, handle lifetime, delayed destruction |
 
 ## Design decisions these cases can settle
 

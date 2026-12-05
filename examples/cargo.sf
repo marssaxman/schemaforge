@@ -1,0 +1,52 @@
+// Candidate based on cargo.md. Numeric IDs stand for host package IDs and
+// declarations. The host retains the full declaration values.
+schema resolved_dependencies;
+
+table Package {
+  id: i64,
+  unique (id),
+}
+
+table Reason {
+  parent: i64,
+  target: i64,
+  declaration: i64,
+  transitive: bool,
+  unique (parent, target, declaration),
+}
+
+table Replacement {
+  original: i64,
+  effective: i64,
+  unique (original),
+}
+
+proc add_package(id: i64) {
+  insert Package { id = id };
+}
+
+proc add_reason(parent: i64, target: i64, declaration: i64, transitive: bool) {
+  insert Reason {
+    parent = parent, target = target, declaration = declaration,
+    transitive = transitive
+  };
+}
+
+proc add_replacement(original: i64, effective: i64) {
+  insert Replacement { original = original, effective = effective };
+}
+
+query raw_reasons(parent: i64) -> seq<{ target: i64, declaration: i64 }> {
+  from reason in Reason
+  where reason.parent == parent
+  select { target = reason.target, declaration = reason.declaration }
+}
+
+query replacement(original: i64) -> optional<i64> {
+  from row in Replacement
+  where row.original == original
+  select maybe_one row.effective
+}
+
+// TODO: Group by original target before applying replacement, return the
+// complete set of declaration IDs, and select a transitive witness.

@@ -1,0 +1,33 @@
+// Candidate based on imgui.md. Asset IDs are supplied by the host.
+schema selection;
+
+table Selected {
+  asset: i64,
+  ticket: i64,
+  unique (asset),
+  unique (ticket),
+}
+
+query contains(asset: i64) -> optional<i64> {
+  from selected in Selected
+  where selected.asset == asset
+  select maybe_one selected.asset
+}
+
+query selection_order() -> seq<i64> {
+  from selected in Selected
+  order by selected.ticket asc
+  select selected.asset
+}
+
+proc select_one(asset: i64, ticket: i64) {
+  insert Selected { asset = asset, ticket = ticket };
+}
+
+proc deselect_one(asset: i64) {
+  delete Selected as selected where selected.asset == asset;
+}
+
+// TODO: Apply an ordered sequence of range requests against the supplied
+// view. Preserve tickets for already-selected assets and allocate fresh
+// tickets only on a transition to selected.

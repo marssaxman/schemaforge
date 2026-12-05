@@ -1,0 +1,43 @@
+// Candidate based on ninja.md. The host supplies ready jobs and priorities.
+// Phase values are provisional: 0 waiting, 1 ready, 2 running, 3 finished.
+schema job_pools;
+
+table Pool {
+  id: i64,
+  depth: i64,
+  unique (id),
+}
+
+table Job {
+  id: i64,
+  pool: i64,
+  priority: i64,
+  phase: i64,
+  succeeded: bool,
+  unique (id),
+}
+
+proc add_pool(id: i64, depth: i64) {
+  insert Pool { id = id, depth = depth };
+}
+
+proc add_job(id: i64, pool: i64, priority: i64) {
+  insert Job { id = id, pool = pool, priority = priority, phase = 0, succeeded = false };
+}
+
+query next_ready() -> optional<i64> {
+  from job in Job
+  where job.phase == 1
+  order by job.priority desc, job.id asc
+  select first job.id
+}
+
+query job_phase(id: i64) -> optional<i64> {
+  from job in Job
+  where job.id == id
+  select maybe_one job.phase
+}
+
+// TODO: Admit jobs up to pool capacity, find and reserve the next ready
+// job, and record completion while admitting waiting jobs. The priority
+// selection and phase changes must occur within their respective procs.

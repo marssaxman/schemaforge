@@ -1,0 +1,33 @@
+// Candidate based on ripgrep.md. The host performs glob matching.
+schema ignore_rules;
+
+table Rule {
+  ordinal: i64,
+  origin: text,
+  pattern: text,
+  whitelist: bool,
+  only_dir: bool,
+  unique (ordinal),
+}
+
+proc add_rule(ordinal: i64, origin: text, pattern: text,
+              whitelist: bool, only_dir: bool) {
+  insert Rule {
+    ordinal = ordinal, origin = origin, pattern = pattern,
+    whitelist = whitelist, only_dir = only_dir
+  };
+}
+
+query rule(ordinal: i64) -> optional<{
+  ordinal: i64, origin: text, pattern: text, whitelist: bool, only_dir: bool
+}> {
+  from r in Rule
+  where r.ordinal == ordinal
+  select maybe_one {
+    ordinal = r.ordinal, origin = r.origin, pattern = r.pattern,
+    whitelist = r.whitelist, only_dir = r.only_dir
+  }
+}
+
+// TODO: Accept matching rule IDs, filter directory-only matches, and return
+// the eligible rule with the greatest ordinal, including its provenance.

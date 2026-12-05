@@ -1,0 +1,40 @@
+// Candidate based on vfs.md. The host supplies paths and content hashes.
+schema virtual_files;
+
+opaque Contents;
+
+type FileState = enum(Deleted, Excluded, Existing);
+
+// Provisional event values: 0 create, 1 modify, 2 delete.
+table Path {
+  id: i64,
+  path: text,
+  state: FileState,
+  hash: i64,
+  unique (id),
+  unique (path),
+}
+
+table Pending {
+  file: i64,
+  event: i64,
+  ticket: i64,
+  contents: optional<Contents>,
+  unique (file),
+  unique (ticket),
+}
+
+query path_id(path: text) -> optional<i64> {
+  from file in Path
+  where file.path == path and file.state != FileState.Deleted
+  select maybe_one file.id
+}
+
+proc drain() -> seq<PendingRow> {
+  let rows = from p in Pending take p;
+  return rows;
+}
+
+// TODO: Define file ID and ticket allocation, content-event representation,
+// coalescing, excluded-state handling, and ordered draining. PendingRow
+// names the removed row type provisionally; its syntax is undecided.

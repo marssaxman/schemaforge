@@ -1,0 +1,67 @@
+// Candidate based on cataclysm.md. The host owns monster objects.
+schema creature_tracker;
+
+type Square = { x: i64, y: i64, z: i64 };
+
+table Roster {
+  monster: i64,
+  position: i64,
+  unique (monster),
+  unique (position),
+}
+
+table Occupant {
+  monster: i64,
+  square: Square,
+  unique (monster),
+  unique (square),
+}
+
+query square_of(id: i64) -> optional<Square> {
+  from occupant in Occupant
+  where occupant.monster == id
+  select maybe_one occupant.square
+}
+
+query occupant_at(square: Square) -> optional<i64> {
+  from occupant in Occupant
+  where occupant.square == square
+  select maybe_one occupant.monster
+}
+
+query monster_at_position(position: i64) -> optional<i64> {
+  from monster in Roster
+  where monster.position == position
+  select maybe_one monster.monster
+}
+
+proc add(monster: i64, position: i64, square: Square) {
+  insert Roster { monster = monster, position = position };
+  insert Occupant { monster = monster, square = square };
+}
+
+proc swap(a: i64, b: i64) {
+  let a_square = require square_of(a);
+  let b_square = require square_of(b);
+  update Occupant as occupant
+    where occupant.monster == a or occupant.monster == b
+    set square = if occupant.monster == a then b_square else a_square;
+}
+
+proc remove(monster: i64) {
+  let old_position = require position_of(monster);
+  delete Occupant as occupant where occupant.monster == monster;
+  delete Roster as row where row.monster == monster;
+  update Roster as row
+    where row.position > old_position
+    set position = row.position - 1;
+}
+
+query position_of(id: i64) -> optional<i64> {
+  from monster in Roster
+  where monster.monster == id
+  select maybe_one monster.position
+}
+
+// The host supplies roster positions and handles hallucination side effects.
+// Fresh roster position allocation and collision policy need design.

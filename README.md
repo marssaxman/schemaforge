@@ -21,7 +21,7 @@ scope for this tool.
 
 ## Design examples
 
-The [case studies](examples/case-studies/README.md) trace ten small in-memory
+The [case studies](docs/case-studies/README.md) trace ten small in-memory
 stores in C++ and Rust projects. Each includes a schema sketch, caller-visible
 behavior, and a question for the language design.
 
