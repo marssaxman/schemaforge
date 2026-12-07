@@ -9,24 +9,28 @@ and location cleanup checks which object owns the entry before erasing it.
 [Lookup, insertion and IDs](https://github.com/CleverRaven/Cataclysm-DDA/blob/0.H/src/creature_tracker.cpp#L28-L99)
 · [Removal and position swap](https://github.com/CleverRaven/Cataclysm-DDA/blob/0.H/src/creature_tracker.cpp#L142-L237)
 
-**Schema sketch.** Keep an ordered roster of monster references and a
-partial mapping from absolute square `(x, y, z)` to occupant. For the
-live, tracked pair below, each monster occupies one square. The host owns
-the monster objects. The upstream swap removes both map entries, changes
-the objects' positions, then reinstalls the entries. This makes the swap a
-different workload from changing one unique key on one row.
+**Candidate schema.** The host owns the monster objects and supplies their
+IDs. The roster assigns the next dense temporary number when a monster
+is added. `Occupant` maps the absolute square `(x, y, z)` to a live tracked
+monster. `swap` changes both squares in one update, leaving the roster
+numbers alone. `remove` removes the occupancy and roster rows, then shifts
+later roster numbers down. The walkthrough covers ordinary live monsters.
+[Example source](../../examples/cataclysm.sf)
 
 | Operation, in order | Observation |
 | --- | --- |
-| Add live ordinary monsters A at P and B at Q to an empty tracker | Temporary numbers are 0 and 1. Looking up P finds A. |
-| Swap A and B | P finds B, Q finds A, and temporary number 0 still resolves to A. |
-| Remove A | Q is empty. B is now at list offset 0. Its location lookup still succeeds. |
+| Call `add(A, P)` and `add(B, Q)` in an empty tracker | Temporary numbers are 0 and 1. Looking up P finds A. |
+| Call `swap(A, B)` | P finds B, Q finds A, and temporary number 0 still resolves to A. |
+| Call `remove(A)` | Q is empty. B is now at list offset 0. Its location lookup still succeeds. |
 
-**Design test.** Can a single procedure express a simultaneous exchange
-of two unique composite keys? A pair of individually checked assignments
-fails on the first occupied square. Also try a live hallucination at P.
-Upstream can kill it during insertion and keep the dead object in the
-roster. It even checks the incoming type's blacklist *after* that call.
-A schema promising rollback on rejection needs an explicit boundary for
-that host effect. A unique position on every roster row would also rule
-out this intermediate game state. [Collision policy](https://github.com/CleverRaven/Cataclysm-DDA/blob/0.H/src/creature_tracker.cpp#L62-L95)
+**Design checks.** The square swap has to check uniqueness after both
+assignments. A pair of individually checked updates fails on the first
+occupied square. Adding to an occupied square fails and rolls back the
+roster insert. Swapping with a missing monster fails at the lookup before
+editing either row.
+
+Upstream can also kill a hallucination during insertion, keep the dead
+object on the roster, and then reject the incoming monster. That path
+includes a host game effect. The candidate exercises rollback for the
+tracker edits and leaves those game effects to the host.
+[Upstream collision policy](https://github.com/CleverRaven/Cataclysm-DDA/blob/0.H/src/creature_tracker.cpp#L62-L95)

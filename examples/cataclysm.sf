@@ -1,11 +1,11 @@
-// Candidate based on cataclysm.md. The host owns monster objects.
+// Candidate based on docs/case-studies/cataclysm.md. The host owns monster objects.
 schema creature_tracker;
 
 type Square = { x: i64, y: i64, z: i64 };
 
 table Roster {
   monster: i64,
-  position: i64,
+  position: u64,
   unique (monster),
   unique (position),
 }
@@ -29,13 +29,14 @@ query occupant_at(square: Square) -> optional<i64> {
   select maybe_one occupant.monster
 }
 
-query monster_at_position(position: i64) -> optional<i64> {
+query monster_at_position(position: u64) -> optional<i64> {
   from monster in Roster
   where monster.position == position
   select maybe_one monster.monster
 }
 
-proc add(monster: i64, position: i64, square: Square) {
+proc add(monster: i64, square: Square) {
+  let position = count(from row in Roster select row.monster);
   insert Roster { monster = monster, position = position };
   insert Occupant { monster = monster, square = square };
 }
@@ -57,11 +58,10 @@ proc remove(monster: i64) {
     set position = row.position - 1;
 }
 
-query position_of(id: i64) -> optional<i64> {
+query position_of(id: i64) -> optional<u64> {
   from monster in Roster
   where monster.monster == id
   select maybe_one monster.position
 }
 
-// The host supplies roster positions and handles hallucination side effects.
-// Fresh roster position allocation and collision policy need design.
+// The demo tracks live ordinary monsters. The host handles game effects.

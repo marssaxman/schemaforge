@@ -1,20 +1,18 @@
-// TODO: Update to the draft grammar in plan/GRAMMAR.md, including
-// semicolons for statements, commas between table fields, a proc body
-// with insert, and a query with a result type.
-schema people_demo
+schema people_demo;
+
+type PersonSummary = { name: text, id: i64 };
 
 table people {
-  id: i64
-  name: text
-  age: i64
+  id: i64,
+  name: text,
+  age: i64,
 }
 
-proc insert_person into people (
-  id: i64
-  name: text
-  age: i64
-)
+proc insert_person(id: i64, name: text, age: i64) {
+  insert people { id = id, name = name, age = age };
+}
 
-query list_names_and_ids from people {
-  project name id
+query list_names_and_ids() -> seq<PersonSummary> {
+  from person in people
+  select PersonSummary({ name = person.name, id = person.id })
 }

@@ -20,11 +20,21 @@ The scheduling phases here model caller observations across the upstream
 containers. [Priority comparison](https://github.com/ninja-build/ninja/blob/v1.12.1/src/graph.h#L388-L406)
 · [Initial batch admission](https://github.com/ninja-build/ninja/blob/v1.12.1/src/build.cc#L551-L582)
 
+The host calls `add_job` for each job whose dependencies are ready, then
+calls `admit` after staging the batch. `admit` counts the ready and running
+jobs in the pool and applies one ordered, limited update to waiting jobs.
+At depth zero, the update admits every waiting job. `find_work` marks the
+chosen job running before returning it. `finish_job` records either
+completion outcome and calls `admit(pool);` to admit waiting jobs within
+the same top-level call.
+[Example source](../../examples/ninja.sf)
+
 | Operation, in order | Expected observation |
 | --- | --- |
-| Prepare two independent wanted jobs with equal priority, IDs 4 and 7, in a depth-one pool | One job is admitted. The first FindWork returns 4. |
-| Ask for work again before 4 finishes | No work available. Popping 4 left its reservation in effect. |
-| Report that 4 failed, then ask for work | The slot was released. FindWork returns 7. The failure still matters to the overall build. |
+| Add jobs 7 and 4 with equal priority to a depth-one pool, then call `admit` | Job 4 is ready and job 7 is waiting. |
+| Call `find_work()` | Returns `some(4)`. Job 4 is running. |
+| Call `find_work()` again | Returns `none`. Job 4 still holds its slot. |
+| Call `finish_job(4, false)`, then `find_work()` | Job 4's recorded outcome is `some(false)`. Job 7 was admitted and the call returns `some(7)`. |
 
 The upstream plan tests exercise both success and failure with two
 independent edges. [Depth-one test](https://github.com/ninja-build/ninja/blob/v1.12.1/src/build_test.cc#L203-L251)
@@ -35,3 +45,6 @@ and reserve their slots as one change? A scan can count outstanding
 reservations and sort the waiting rows. A counter plus queues can implement
 the same operations. The caller supplies dependency readiness and computed
 priorities, so this test does not require modeling the entire build graph.
+For a depth-zero pool, check that both equally ranked jobs can be returned
+before either finishes. For a depth-two pool, check that a higher-priority
+job and the smaller ID among two equal-priority jobs are admitted together.

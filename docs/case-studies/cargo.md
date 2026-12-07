@@ -10,21 +10,28 @@ a view that substitutes a replacement ID while preserving the declarations.
 · [Construction](https://github.com/rust-lang/cargo/blob/0.83.0/src/cargo/core/resolver/resolve.rs#L158-L198)
 · [Dependency queries](https://github.com/rust-lang/cargo/blob/0.83.0/src/cargo/core/resolver/resolve.rs#L331-L358)
 
-**Schema sketch.** Use `Package(id)`, `Reason(parent, original_target,
-declaration)`, and `Replacement(original, effective)`. The reason key is
-the whole triple. A declaration includes more than its kind. Treat full
-package IDs and declaration equality as host types for this exercise.
-Group reasons by original target before applying the optional substitution.
+**Candidate schema.** The host registers packages and supplies canonical
+IDs for packages and full declarations. It can use those IDs to recover
+the original values. `Reason(parent, target, declaration)` is unique on
+the whole triple, and `Replacement` is unique on its original ID.
+
+`neighbors` selects one row per original package with reasons from the
+requested parent. A nested lookup collects those declarations. The result
+carries the original ID and a target ID, which can reflect a replacement.
+`transitive_neighbors` returns one qualifying declaration per original
+target with any transitive reason. It chooses the smallest declaration
+ID as a reproducible witness for this demo.
+[Example source](../../examples/cargo.sf)
 
 | Given a constructed resolve | Expected answer |
 | --- | --- |
-| A uses B via normal declaration N and build declaration K. A uses C via dev-only declaration D. | Raw neighbors of A comprise (B, {N,K}) and (C, {D}). |
-| B has a replacement B2 | Effective neighbors comprise (B2, {N,K}) and (C, {D}). The raw query still returns B. |
-| Ask for transitive dependencies without replacements | One result for B with a transitive declaration. C is absent. Either N or K can witness B. |
+| A uses B via normal declaration N and build declaration K. A uses C via dev-only declaration D. Call `neighbors(A, false)`. | Raw neighbors comprise (B, {N,K}) and (C, {D}). |
+| B has a replacement B2. Call `neighbors(A, true)`. | Effective neighbors comprise (B2, {N,K}) and (C, {D}). The raw query still returns B. |
+| Call `transitive_neighbors(A)`. | One result for B with a transitive declaration, chosen by declaration ID. C is absent. |
 
-**Design test.** Can the API distinguish “one neighbor with two reasons”
-from “two neighbors”? Returning a single arbitrary declaration loses
-information for the first query. Returning all witnesses overcounts the
-third. A scan implementation can retain the original edge key during
-grouping, project the effective target last, and compare unordered sets
-in the trace. Dependency solving itself sits upstream of this store.
+**Design checks.** One neighbor can have multiple reasons. If both B and C
+are replaced by B2, the result still has two neighbors, each with its own
+original target and declarations. A package with no reasons for the
+requested parent contributes no result. Compare groups by original ID and
+declarations by membership, since these queries promise no sort order.
+The host supplies the result of dependency solving.

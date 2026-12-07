@@ -1,6 +1,10 @@
-// Candidate based on cargo.md. Numeric IDs stand for host package IDs and
-// declarations. The host retains the full declaration values.
+// Candidate based on docs/case-studies/cargo.md. The host registers packages
+// and supplies canonical IDs for packages and declarations.
 schema resolved_dependencies;
+
+type RawReason = { target: i64, declaration: i64 };
+type Neighbor = { original: i64, target: i64, declarations: seq<i64> };
+type Witness = { target: i64, declaration: i64 };
 
 table Package {
   id: i64,
@@ -36,10 +40,10 @@ proc add_replacement(original: i64, effective: i64) {
   insert Replacement { original = original, effective = effective };
 }
 
-query raw_reasons(parent: i64) -> seq<{ target: i64, declaration: i64 }> {
+query raw_reasons(parent: i64) -> seq<RawReason> {
   from reason in Reason
   where reason.parent == parent
-  select { target = reason.target, declaration = reason.declaration }
+  select RawReason({ target = reason.target, declaration = reason.declaration })
 }
 
 query replacement(original: i64) -> optional<i64> {
@@ -48,5 +52,42 @@ query replacement(original: i64) -> optional<i64> {
   select maybe_one row.effective
 }
 
-// TODO: Group by original target before applying replacement, return the
-// complete set of declaration IDs, and select a transitive witness.
+query dependency_targets(parent: i64) -> seq<i64> {
+  from reason in Reason
+  where reason.parent == parent
+  select reason.target
+}
+
+query declarations_for(parent: i64, target: i64) -> seq<i64> {
+  from reason in Reason
+  where reason.parent == parent and reason.target == target
+  select reason.declaration
+}
+
+query neighbors(parent: i64, apply_replacements: bool) -> seq<Neighbor> {
+  from pkg in Package
+  where pkg.id in dependency_targets(parent)
+  select Neighbor({
+    original = pkg.id,
+    target = if apply_replacements and (exists replacement(pkg.id))
+             then require replacement(pkg.id)
+             else pkg.id,
+    declarations = declarations_for(parent, pkg.id),
+  })
+}
+
+query transitive_witness(parent: i64, target: i64) -> optional<i64> {
+  from reason in Reason
+  where reason.parent == parent and reason.target == target and reason.transitive
+  order by reason.declaration
+  select first reason.declaration
+}
+
+query transitive_neighbors(parent: i64) -> seq<Witness> {
+  from pkg in Package
+  where (exists transitive_witness(parent, pkg.id))
+  select Witness({
+    target = pkg.id,
+    declaration = require transitive_witness(parent, pkg.id),
+  })
+}

@@ -1,4 +1,6 @@
-// Candidate based on libtorrent.md.
+// Candidate based on docs/case-studies/libtorrent.md.
+// The host registers the fixed set of piece numbers before reporting
+// availability. Peer IDs and reported piece numbers come from the host.
 schema piece_availability;
 
 table Piece {
@@ -21,10 +23,9 @@ proc report_piece(peer: i64, piece: i64) {
 }
 
 proc report_all(peer: i64) {
-  insert Has (
+  insert Has
     from piece in Piece
-    select { peer = peer, piece = piece.number }
-  );
+    values { peer = peer, piece = piece.number };
 }
 
 proc withdraw_piece(peer: i64, piece: i64) {
@@ -35,5 +36,12 @@ proc peer_leaves(peer: i64) {
   delete Has as entry where entry.peer == peer;
 }
 
-// TODO: Return counts for every piece, including zero. This requires
-// correlated aggregation.
+query availability() -> seq<u64> {
+  from piece in Piece
+  order by piece.number
+  select count(
+    from entry in Has
+    where entry.piece == piece.number
+    select entry.piece
+  )
+}

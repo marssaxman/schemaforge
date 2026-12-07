@@ -1,51 +1,71 @@
-// Candidate based on codespan.md. The host supplies UTF-8 byte lengths
-// and line starts, derived from the source text.
+// Candidate based on docs/case-studies/codespan.md. The host supplies
+// the UTF-8 byte length and one (ordinal, start) record per line.
 schema source_lines;
 
 opaque Source;
 
+type LineStart = { ordinal: i64, start: i64 };
+type ByteRange = { start: i64, end: i64 };
+
 table File {
-  id: i64,
+  identity id,
   name: text,
   byte_length: i64,
   source: Source,
-  unique (id),
 }
 
 table Line {
-  file: i64,
+  file: ref<File>,
   ordinal: i64,
   start: i64,
   unique (file, ordinal),
   unique (file, start),
 }
 
-proc add_file(id: i64, name: text, byte_length: i64, source: Source) {
-  insert File { id = id, name = name, byte_length = byte_length, source = source };
+proc add_file(name: text, byte_length: i64, source: Source,
+              starts: seq<LineStart>) -> ref<File> {
+  let file = insert File { name = name, byte_length = byte_length, source = source };
+  insert Line
+    from line in starts
+    values { file = file, ordinal = line.ordinal, start = line.start };
+  return file;
 }
 
-proc add_line(file: i64, ordinal: i64, start: i64) {
-  insert Line { file = file, ordinal = ordinal, start = start };
-}
-
-query line_index(file: i64, byte: i64) -> optional<i64> {
+query line_index(file: ref<File>, byte: i64) -> optional<i64> {
   from line in Line
   where line.file == file and line.start <= byte
   order by line.start desc
   select first line.ordinal
 }
 
-query line_start(file: i64, ordinal: i64) -> optional<i64> {
+query line_start(file: ref<File>, ordinal: i64) -> optional<i64> {
   from line in Line
   where line.file == file and line.ordinal == ordinal
   select maybe_one line.start
 }
 
-query file_length(id: i64) -> optional<i64> {
+query next_line_start(file: ref<File>, ordinal: i64) -> optional<i64> {
+  from line in Line
+  where line.file == file and line.ordinal > ordinal
+  order by line.ordinal
+  select first line.start
+}
+
+query line_range(file: ref<File>, ordinal: i64) -> optional<ByteRange> {
+  from line in Line
+  where line.file == file and line.ordinal == ordinal
+  select maybe_one ByteRange({
+    start = line.start,
+    end = if (exists next_line_start(file, ordinal))
+          then require next_line_start(file, ordinal)
+          else line.file.byte_length,
+  })
+}
+
+query file_length(id: ref<File>) -> optional<i64> {
   from file in File
   where file.id == id
   select maybe_one file.byte_length
 }
 
-// TODO: Add the file and all its lines atomically, allocate its ID, and
-// return the range of a line with distinct missing-file and bad-line errors.
+// TODO: Add a query that returns a host borrow of the stored source.

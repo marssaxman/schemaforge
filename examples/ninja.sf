@@ -1,10 +1,12 @@
-// Candidate based on ninja.md. The host supplies ready jobs and priorities.
-// Phase values are provisional: 0 waiting, 1 ready, 2 running, 3 finished.
+// Candidate based on docs/case-studies/ninja.md. The host supplies jobs
+// whose dependencies are ready, plus their priorities and existing pools.
 schema job_pools;
+
+type JobPhase = enum(Waiting, Ready, Running, Finished);
 
 table Pool {
   id: i64,
-  depth: i64,
+  depth: u64,
   unique (id),
 }
 
@@ -12,32 +14,92 @@ table Job {
   id: i64,
   pool: i64,
   priority: i64,
-  phase: i64,
+  phase: JobPhase,
   succeeded: bool,
   unique (id),
 }
 
-proc add_pool(id: i64, depth: i64) {
+proc add_pool(id: i64, depth: u64) {
   insert Pool { id = id, depth = depth };
 }
 
 proc add_job(id: i64, pool: i64, priority: i64) {
-  insert Job { id = id, pool = pool, priority = priority, phase = 0, succeeded = false };
+  insert Job {
+    id = id, pool = pool, priority = priority,
+    phase = JobPhase.Waiting, succeeded = false,
+  };
+}
+
+query pool_depth(id: i64) -> optional<u64> {
+  from pool in Pool
+  where pool.id == id
+  select maybe_one pool.depth
+}
+
+query job_pool(id: i64) -> optional<i64> {
+  from job in Job
+  where job.id == id
+  select maybe_one job.pool
 }
 
 query next_ready() -> optional<i64> {
   from job in Job
-  where job.phase == 1
+  where job.phase == JobPhase.Ready
   order by job.priority desc, job.id asc
   select first job.id
 }
 
-query job_phase(id: i64) -> optional<i64> {
+query job_phase(id: i64) -> optional<JobPhase> {
   from job in Job
   where job.id == id
   select maybe_one job.phase
 }
 
-// TODO: Admit jobs up to pool capacity, find and reserve the next ready
-// job, and record completion while admitting waiting jobs. The priority
-// selection and phase changes must occur within their respective procs.
+query job_succeeded(id: i64) -> optional<bool> {
+  from job in Job
+  where job.id == id and job.phase == JobPhase.Finished
+  select maybe_one job.succeeded
+}
+
+proc admit(pool: i64) {
+  let depth = require pool_depth(pool);
+  if depth == 0 {
+    update Job as job
+    where job.pool == pool and job.phase == JobPhase.Waiting
+    set phase = JobPhase.Ready;
+    return;
+  }
+
+  let used = count(
+    from job in Job
+    where job.pool == pool and
+          (job.phase == JobPhase.Ready or job.phase == JobPhase.Running)
+    select job.id
+  );
+  if used < depth {
+    update Job as job
+    where job.pool == pool and job.phase == JobPhase.Waiting
+    order by job.priority desc, job.id asc
+    limit (depth - used)
+    set phase = JobPhase.Ready;
+  }
+}
+
+proc find_work() -> optional<i64> {
+  let next_id = next_ready();
+  if exists next_id {
+    let id = require next_id;
+    update just_one Job as job
+    where job.id == id
+    set phase = JobPhase.Running;
+  }
+  return next_id;
+}
+
+proc finish_job(id: i64, succeeded: bool) {
+  let pool = require job_pool(id);
+  update just_one Job as job
+  where job.id == id and job.phase == JobPhase.Running
+  set phase = JobPhase.Finished, succeeded = succeeded;
+  admit(pool);
+}

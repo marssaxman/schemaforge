@@ -3,14 +3,17 @@
 Each link opens a workload with its upstream implementation, a small logical
 schema, and a sequence of calls with expected answers. The schemas are design
 sketches. The traces use invented data and describe observations you can
-replay against a proposed API. [people.sf](../../examples/people.sf) shows the syntax
-that the current compiler accepts.
+replay against a proposed API. [people.sf](../../examples/people.sf) is
+an additional small example of the v1 draft.
+
+The host creates a store from a schema and runs its queries and procs on
+that store. Each store holds the data for one instance of the schema.
 
 Each study also has a same-named `.sf` candidate in the examples directory.
 These files contain the parts that can currently be sketched in the draft
 grammar, with TODO comments for operations and semantics still under design.
-They are inputs for language design and future compiler tests. The current
-parser accepts the older syntax in `people.sf`.
+They are inputs for language design and future compiler tests. The
+prototype parser targets earlier syntax exercised by its own fixtures.
 
 The source links point to the releases inspected. The codespan trace was
 replayed against its released Rust module. The other traces were checked

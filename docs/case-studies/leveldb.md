@@ -10,13 +10,15 @@ charge from cache usage. The deleter runs when the last reference goes.
 · [Lists and reference transitions](https://github.com/google/leveldb/blob/1.23/util/cache.cc#L180-L239)
 · [Lookup, replacement and erase](https://github.com/google/leveldb/blob/1.23/util/cache.cc#L253-L322)
 
-**Schema sketch.** For one shard, use `Entry(entry_id, payload, charge)`,
-`Current(key unique, entry_id)`, and client pins referring to entry IDs.
-A handle identifies an entry incarnation. Lookup creates a pin, erase
-removes the current binding, and release drops a pin. An entry is
-reclaimable once it has neither membership nor pins. Charge sums over
-current entries. For eviction, take the current unpinned entry that has waited longest
-since its last client released it.
+**Candidate schema.** `Current` binds a key to an `Entry`. Each acquired
+handle is a generated `ref<Pin>`, where the pin row refers to that
+particular entry. Replacement changes the key binding and creates a
+new pin. Erase removes the key binding, and release removes a pin. The
+procs return an owned entry when it has neither a key binding nor a pin.
+The host can then run its cleanup. The recorded replacement trace uses
+one key and fits without eviction. Capacity policy and eviction order
+are outside this candidate's scope.
+[Example source](../../examples/leveldb.sf)
 
 | Operation, in order, with positive capacity and room for one entry | Expected observation |
 | --- | --- |
@@ -29,9 +31,16 @@ The upstream tests count destructor calls and also fill the cache with
 pinned entries. Capacity can be exceeded when every eviction candidate
 is pinned. [Pinned handles and eviction tests](https://github.com/google/leveldb/blob/1.23/util/cache_test.cc#L111-L171)
 
-**Design test.** A Rust borrow tied to the whole store would prevent the
-second insert while a is live. An integer key used as the handle would
-silently retarget a to B. Try an independently owned handle or leave pin
-management with the host and generate only the current-key relation.
-Evaluate each boundary by whether a caller can run this exact trace,
-including cleanup timing. Persistence and the disk engine play no role.
+**Design checks.** A pin is a value the host can keep across store calls.
+A proposed query `read_payload(pin)` filters the pin table by identity
+and borrows the selected entry's payload for one read. In Rust the result could be
+`Option<&Payload>` tied to a shared borrow of the store. The host finishes
+using that borrow before the next mutation and can read again through
+the same pin afterward. A C++ binding would document the corresponding
+validity window for the borrowed value. Syntax for a borrowed query
+return remains open.
+
+Read through `a` after rebinding `k` and through `b` after erasing `k`.
+Also check that a released pin cannot read, even when its entry is still
+current. Dropping each returned entry runs its payload's host cleanup
+once. Replacing an unpinned current entry can return it immediately.

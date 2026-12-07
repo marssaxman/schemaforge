@@ -11,23 +11,34 @@ direct-path query. [Builder and frozen matcher](https://github.com/BurntSushi/ri
 · [Winner selection](https://github.com/BurntSushi/ripgrep/blob/14.1.1/crates/ignore/src/gitignore.rs#L245-L268)
 · [Walker composition](https://github.com/BurntSushi/ripgrep/blob/14.1.1/crates/ignore/src/dir.rs#L350-L430)
 
-**Schema sketch.** `Rule(ordinal unique, origin, original_text, action,
-only_dir)`. Have the host compile the glob set and supply matching rule
-ordinals for a root-relative path. Join them to Rule, discard directory-only
-matches for files, and choose the greatest remaining ordinal. Return an
-optional pair of action and rule. A later layer needs to distinguish an
-explicit whitelist from absence of a decision.
+**Candidate schema.** The host loads rules with `add_rule`, supplying
+unique ordinals that increase in declaration order. The host compiles
+the patterns, matches a root-relative path, and passes the matching
+ordinals and the directory flag to `decide`. The query filters the `Rule`
+table by membership and directory eligibility, then picks the last row
+in ordinal order. The result is an `optional<RuleInfo>` carrying the
+decision alongside its ordinal, origin, original pattern, and directory
+flag. The projection builds a `RuleInfo({ ... })` value explicitly.
+A present result with `whitelist = true` is an explicit whitelist.
+A present result with `whitelist = false` is an ignore decision. `none`
+means that no rule is eligible.
+[Example source](../../examples/ripgrep.sf)
 
-Load `*.tmp`, `!keep.tmp`, and `keep.tmp/` in that order in one directory.
+Load `*.tmp`, `!keep.tmp`, and `keep.tmp/` as rules 1, 2, and 3 from
+the same `.gitignore`. Rule 2 is a whitelist, and rule 3 applies only to
+directories. The following calls start after the host has matched the path
+against the patterns, before it has applied directory eligibility.
 
-| Direct query | Expected result |
-| --- | --- |
-| Regular file keep.tmp | Whitelist from rule 2. Rule 3 matches the name but requires a directory. |
-| Directory keep.tmp | Ignore from rule 3. |
-| Regular file other.tmp | Ignore from rule 1. |
-| Regular file keep.txt | No match. |
+| Path | Host call | Expected decision and provenance |
+| --- | --- | --- |
+| Regular file `keep.tmp` | `decide([1, 2, 3], false)` | Whitelist from rule 2, `!keep.tmp` |
+| Directory `keep.tmp` | `decide([1, 2, 3], true)` | Ignore from rule 3, `keep.tmp/` |
+| Regular file `other.tmp` | `decide([1], false)` | Ignore from rule 1, `*.tmp` |
+| Regular file `keep.txt` | `decide([], false)` | `none` |
 
-**Design test.** Supply the matching IDs in a different order and expect
-the same winner. A scan over eligible rules with an explicit ordinal can
-serve as the oracle. This exercises ordering, provenance, and a host
-predicate while keeping path normalization and glob parsing in the host.
+**Design checks.** The order and multiplicity of matching ordinals do not
+affect eligibility. For the first two calls, `[3, 1, 2, 3]` gives the same
+results as `[1, 2, 3]`. At the query boundary, `decide([3], false)` also
+returns `none`, since directory filtering removes the only candidate.
+A duplicate `add_rule` ordinal fails the uniqueness constraint and leaves
+the original rule intact.

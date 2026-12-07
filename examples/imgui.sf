@@ -1,9 +1,13 @@
-// Candidate based on imgui.md. Asset IDs are supplied by the host.
+// Candidate based on docs/case-studies/imgui.md.
 schema selection;
+
+// The host expands display ranges into asset edits in request and traversal
+// order. ordinal is the zero-based position in that expanded batch.
+type SelectionEdit = { asset: i64, selecting: bool, ordinal: u64 };
 
 table Selected {
   asset: i64,
-  ticket: i64,
+  ticket: u64,
   unique (asset),
   unique (ticket),
 }
@@ -20,14 +24,42 @@ query selection_order() -> seq<i64> {
   select selected.asset
 }
 
-proc select_one(asset: i64, ticket: i64) {
-  insert Selected { asset = asset, ticket = ticket };
+query last_ticket() -> optional<u64> {
+  from selected in Selected
+  order by selected.ticket
+  select last selected.ticket
 }
 
-proc deselect_one(asset: i64) {
-  delete Selected as selected where selected.asset == asset;
-}
+proc apply(edits: seq<SelectionEdit>) {
+  let cleared_assets =
+    from edit in edits
+    where not edit.selecting
+    select edit.asset;
+  delete Selected as selected where selected.asset in cleared_assets;
 
-// TODO: Apply an ordered sequence of range requests against the supplied
-// view. Preserve tickets for already-selected assets and allocate fresh
-// tickets only on a transition to selected.
+  // Only selects after the last deselect for their asset can survive.
+  let survivors =
+    from edit in edits
+    where edit.selecting and not (exists (
+      from clearing in edits
+      where clearing.asset == edit.asset and not clearing.selecting
+            and clearing.ordinal > edit.ordinal
+      select clearing.ordinal
+    ))
+    select edit;
+
+  let retained = from selected in Selected select selected.asset;
+  let highest = last_ticket();
+  insert Selected
+    from edit in survivors
+    where not (edit.asset in retained) and not (exists (
+      from earlier in survivors
+      where earlier.asset == edit.asset and earlier.ordinal < edit.ordinal
+      select earlier.ordinal
+    ))
+    values {
+      asset = edit.asset,
+      ticket = if (exists highest) then (require highest) + 1 + edit.ordinal
+               else edit.ordinal,
+    };
+}
