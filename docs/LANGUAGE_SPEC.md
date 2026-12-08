@@ -11,11 +11,12 @@ This is the v1 draft. The [grammar](GRAMMAR.md) defines source syntax.
 ## Dialect header
 
 Every source file must begin with a dialect header, followed by its schema
-declaration. Whitespace and comments may precede the header. In v1 the
-header is `dialect 1;`. Its number selects the language rules for the entire
-file. A missing header is a source error. An unsupported dialect is a
-source error whose diagnostic identifies the requested and supported
-dialects. After the header, `dialect` is an ordinary identifier.
+declaration. [Whitespace and comments](GRAMMAR.md#tokens) may precede the
+header. In v1 the header is `dialect 1;`. Its number selects the language
+rules for the entire file. A missing header is a source error. An
+unsupported dialect is a source error whose diagnostic identifies the
+requested and supported dialects. After the header, `dialect` is an
+ordinary identifier.
 
 ## Names and scope
 
@@ -46,10 +47,10 @@ example, `let count = count(xs);` is a name-resolution error because
 `count` names a built-in. With `let total = count(xs);`, the call names
 the built-in and `total` names its result.
 
-A `let` binding is immutable and becomes visible after its initializer. Its optional type
-annotation supplies the expected type. A nested query may refer to enclosing
-parameters, locals and query rows. A row binding is local to its pipeline
-and qualifies field reads, as in `file.path`.
+A `let` binding is immutable and becomes visible after its initializer.
+A type annotation checks the resolved initializer, adapting literals as
+needed. A row binding qualifies field reads, as in `file.path`. See
+[Pipeline sources and aliases](#pipeline-sources-and-aliases) for its scope.
 
 In `update` and `delete`, `as p` binds the current row so expressions
 can read its fields as `p.field`. Omitting the alias leaves the current row
@@ -73,7 +74,9 @@ field. Reading its stored value in an update requires a row binding, as in
 
 The entire program is checked, including unused declarations, unreachable
 branches and operands skipped at runtime. An unused binding is valid.
-Static checks include name resolution, types and statically invalid operations.
+Static checks include name resolution, types and literal evaluation.
+[Constant folding](#constant-folding) defines when a value failure in an
+expression becomes a warning.
 
 ## Types and values
 
@@ -105,6 +108,15 @@ the underlying scalar rules. An operation returning the underlying scalar
 retains the named type. Comparisons of concrete values produce `bool`.
 Concrete values of distinct types require explicit conversion.
 
+For an operation on a composite or reference, follow the operand's type
+definitions to find its shape and apply the rules for that shape. This
+also works through multiple named definitions. A field or element read
+returns the exact declared field or element type, including any name it
+has. For binary equality, both operands must have the same type after
+literal adaptation, and that type must support equality. A named sequence
+and its underlying sequence remain distinct types for equality, assignment,
+argument passing and returns.
+
 | Type | Values and operations |
 | --- | --- |
 | Integer | Checked arithmetic, equality and ordering. Division truncates toward zero. A nonzero remainder has the dividend's sign. Zero divisors, out-of-range results and signed minimum divided by or taken modulo −1 fail. |
@@ -128,10 +140,10 @@ the underlying resource. Cleanup follows the host value's lifetime.
 ### Value type definitions
 
 Value type definitions must be acyclic. Follow defining type names, record
-fields, optional elements and sequence elements. Reaching the type being
-defined again is a compile-time error, including in an unused declaration.
-This rule applies even if a particular value could use `none` or `[]` to
-end the nesting.
+fields, table row data fields, optional elements and sequence elements.
+Reaching the type being defined again is a compile-time error, including
+in an unused declaration. This rule applies even if a particular value
+could use `none` or `[]` to end the nesting.
 
 | Declarations | Result |
 | --- | --- |
@@ -139,6 +151,7 @@ end the nesting.
 | `type A = B; type B = A;` | Invalid cycle through names. |
 | `type Tree = { children: seq<Tree> };` | Invalid cycle through a field and its sequence element. |
 | `type A = { b: optional<B> }; type B = { a: A };` | Invalid mutual containment. |
+| `table Node { child: optional<Node> }` | Invalid cycle through a row data field and its optional element. |
 | `table Node { identity id, parent: optional<ref<Node>> }` | Valid. The field holds a row identity. The value-type check stops at `ref<Node>`. |
 
 The target of a reference must still resolve to an identity-bearing table.
@@ -165,13 +178,22 @@ integer literal local still defaults to `i64`; sequence counts have type
 
 ### Literals, construction and conversions
 
+Resolve expressions depth-first. A literal can resolve to a form that
+retains its value or its already-resolved children until it is adapted
+to a concrete type. A typed boundary, such as an annotated local,
+parameter, proc return or field assignment, checks the resolved
+expression. It can adapt a literal, including its literal children, to
+the destination type. Operators and queries resolve their own operands
+and determine their results using local information.
+
 Integer, Boolean and text literals adapt to a compatible expected type,
-including a named type. An unconstrained local initialized by such a literal
-defaults to `i64`, `bool` or `text`, respectively. A concrete integer operand
-provides the type for its literal counterpart. A literal that cannot fit
-that type is a compile-time error. Literal-only operations produce literal
-results before adaptation. For example, `let n: i8 = (127 + 1) - 1;`
-succeeds. A comparison of literal values yields a Boolean literal result.
+including a named type. Their defaults are `i64`, `bool` and `text`,
+respectively. A concrete integer operand provides the type for its literal
+counterpart. A literal that cannot fit
+that type fails the [literal value check](#constant-folding). Scalar
+operators on literals produce literal results before adaptation. For
+example, `let n: i8 = (127 + 1) - 1;` succeeds. A scalar comparison of
+literal values yields a Boolean literal result.
 Optimization does not change a concrete expression's type.
 
 Named integer, Boolean, text, enum, sequence, optional and reference types have one-argument constructors,
@@ -211,9 +233,11 @@ takes an existing `Payload` and produces an `Attachment`. The original
 supports neither field access nor equality. The host supplies the initial
 `Payload` value.
 
-A record initializer takes its type from its immediate context, such as a
-parameter, an annotated local, or a field being initialized. Supply each
-field exactly once, including optional fields, in any order.
+A record initializer resolves each field expression and retains the
+field names for adaptation to a concrete record type. At adaptation,
+check that every field appears exactly once, including optional fields,
+and check each resolved field expression against its declared type.
+Field order is immaterial. A record initializer has no default type.
 
 A named record constructor takes one argument of its immediately defining
 type. A field initializer supplies that argument in `Point({ x = 2, y = 3 })`.
@@ -224,17 +248,50 @@ A query projection that needs record type context must supply it, for
 example by using the constructor.
 
 `some(x)` constructs a present optional. There is no implicit wrapping
-or flattening. `none` needs a known optional type, and `some(4)` needs a
-determinable element type. Two context-free cases have defined results:
-`exists none` is false, and `none == none` is true. An optional projection
-under `maybe_one` distinguishes no matching row from a matching row with
-an absent field.
+or flattening. An optional projection under `maybe_one` distinguishes no
+matching row from a matching row with an absent field.
 
-Sequence literals take an expected sequence type. A bare `[]` needs
-context. In `x in []`, a concrete `x: T` supplies `seq<T>` for the right
-operand. Compatible literal operands also support compile-time membership.
-Membership uses equality. Empty sequences yield false and duplicate matches
-do not change the answer. Use `not (x in xs)` for negation.
+At a typed boundary, `none` adapts to an optional, `some(x)` checks its
+resolved payload against the optional's element type, and a sequence
+literal checks each resolved element against the sequence's element type.
+These rules also apply to named forms of those types. A concrete child
+must already have the exact required type. For example,
+`let xs: seq<u8> = [1 + 2];` succeeds because `1 + 2` resolves to a
+literal, while `let xs: seq<u8> = [if flag then 1 else 2];` fails because
+the conditional resolves to `i64`.
+
+When a concrete type is needed locally, use the resolved expressions that
+must share a type. A concrete type supplies the target for compatible
+literals, and all concrete types at that position must agree. With only
+literals, combine their shapes recursively before applying scalar
+defaults. `some` supplies an optional's payload shape and `none` leaves
+it open. Nonempty sequences contribute their element shapes and `[]`
+leaves the element open. Each partial shape can use information from
+its siblings regardless of order. A record initializer needs a concrete
+record type. A remaining unknown type or incompatible shapes produce a
+type error. Inferred optional and sequence shapes use the built-in type
+constructors, and concrete element types retain their names.
+
+Apply this rule to sequence elements, equality operands and conditional
+branches. For membership, match the left operand with the element type
+of the right operand, combining it with the element shapes of a literal
+sequence before choosing defaults. Membership uses equality at that
+element type and produces `bool`. Empty sequences yield false and
+duplicate matches do not change the answer. Use `not (x in xs)` for
+negation. Two cases need no element type. `exists none` is false, and
+`none == none` is true.
+
+| Expression or binding | Resolution |
+| --- | --- |
+| `some(4) == none` | Compare `optional<i64>` values. |
+| `1 in []`, `1 in [1, 2]` | Use `i64` as the element type. The results are false and true, respectively. |
+| `byte in [1, 2]` given `byte: u8` | Adapt the sequence elements to `u8`. |
+| `let xs = [some(1), none];` | Infer `seq<optional<i64>>`. |
+| `let xs = [[], [1, 2]];` | Infer `seq<seq<i64>>`. |
+| `let value = some(4);` | Infer `optional<i64>`. |
+| `let value = none;`, `let xs = [];`, `let xs = [none];` | Static errors because the element type is undetermined. |
+| `let value: optional<u8> = none;`, `let xs: seq<u8> = [];` | Adapt to the annotated types. |
+| `[] == []`, `none in []` | Static errors because the element type is undetermined. |
 
 ### Scalar casts
 
@@ -266,48 +323,78 @@ changes all use this rule.
 
 For example, given `type Offset = i64;` and `type Slot = u8;`,
 `cast<Slot>(offset)` converts an `Offset` parameter with value 255 to a
-`Slot` with value 255. Values −1 and 256 fail at runtime. A literal cast
-such as `cast<u8>(256)` is a compile-time error, even in a skipped branch.
+`Slot` with value 255. Values −1 and 256 fail at runtime. The same check
+applies to a literal source, so `cast<u8>(256)` fails if evaluated.
 Concrete integer values still require an explicit cast between distinct types.
 
 ### Constant folding
 
-Apply the ordinary typing rules first. The compiler must fold operations
-on literal constants, including nested operations whose operands fold to
-constants. Each operation uses its assigned operand and result types.
-A literal-only integer result adapts after evaluation. An explicit cast
-produces a concrete type, which subsequent folding must respect.
+Resolve every subexpression, including operands and branches that will
+be skipped. During type resolution, recursively evaluate scalar
+arithmetic, comparison and Boolean operators whose operands all have
+literal types. Treat the result as a literal for type adaptation. For
+example, `let n: u8 = (255 + 1) - 1;` adapts the result `255` to `u8`.
+Also evaluate `in` when the left operand and all elements of a sequence
+literal are literals after resolution, along with `exists none` and
+`none == none`.
 
-A value check fails at compile time when the literals determine its
-failure. For example, `let n: u8 = 255 + 1;` fails when the result adapts
-to `u8`, and `cast<u8>(255) + 1` fails in checked `u8` addition. With
-`let n: u8 = 255;`, the expression `n + 1` type-checks and overflows
-when evaluated. Reading a binding is outside mandatory literal folding,
-even when its initializer is a literal.
+Use a literal Boolean on the left of `and` or `or` to determine whether
+the right operand is skipped. Use a literal `if` condition to determine
+which branch is skipped. An `if` expression still takes its type from
+the ordinary branch typing rules. A binding has a concrete type even
+when its initializer is a literal. An explicit cast also produces a
+concrete type.
 
-Apply the static checks to every subexpression, including skipped branches.
-When a check depends on a runtime value, the failure occurs only if the
-operation executes. Optimization preserves source acceptance, expression
-types and observable failures.
+A value failure found by mandatory literal evaluation or adaptation is a
+compile-time error unless an enclosing expression is known to skip it.
+If a literal Boolean establishes that `and`, `or` or an `if` expression
+skips the containing operand or branch, report the failure as a warning
+and continue compiling. This applies through any number of enclosing
+expressions. Name resolution and type errors, such as an unknown name
+or incompatible operand types, remain errors in all branches.
 
-For integer division and
-remainder, a divisor that folds to zero is a compile-time error, even if
-the dividend is a runtime value or the operation appears in a skipped
-operand. For example, both `n / (2 - 2)` and `false and (1 % 0 == 0)`
-are rejected. Every other zero divisor causes a runtime failure when the
-operation executes. With `let d = 0;`, the expression `n / d` type-checks
-for `n: i64` and fails if evaluated. Constant propagation through a local
-binding cannot change whether the schema is accepted.
+For example, `1 % 0 == 0` is a compile-time error, and
+`false and (1 % 0 == 0)` produces a warning and evaluates to `false`.
+`if true then cast<u8>(0) else 256` produces a warning when the literal
+`256` cannot adapt to `u8`, and evaluates to `0` of type `u8`.
+Outside a skipped branch, `let n: u8 = 255 + 1;` fails when the literal
+result adapts to `u8`. A failed literal check in a skipped branch need
+not produce a value for that branch.
+
+Checked operations on concrete types run their value checks when
+evaluated. For example, `cast<u8>(255) + 1` overflows at runtime, and
+with `n: i64`, `n / (2 - 2)` evaluates the literal divisor to zero during
+type resolution and fails if the division runs. A `limit` checks its
+count when the pipeline reaches it, including `limit -1`. A subscript
+likewise checks its bounds when it runs. For example, with
+`type Batch = { items: seq<i64> };`, `Batch({ items = [10, 20] }).items[5]`
+fails at runtime if evaluated.
+
+After type resolution, constant folding is an optional optimization. It
+preserves source acceptance, static diagnostics, expression types and
+observable failures.
 
 ### Presence, sequences and control flow
 
 `exists` tests optional presence, sequence nonemptiness or reference liveness,
-according to the operand type. On `optional<ref<T>>` it tests presence.
-`require` extracts the contained value and fails on absence. `count(xs)`
-returns the number of occurrences as a checked `u64`. A subscript is
-zero-based and checked against both bounds. Index expressions accept
+according to the operand's shape, and returns `bool`. On an optional
+reference it tests presence, even if the reference is stale. `require`
+extracts an optional's element with its declared type and fails on absence.
+`count(xs)` returns the number of occurrences as a checked `u64`. A
+subscript returns an element with its declared type. It is zero-based and
+checked against both bounds. Index expressions accept
 integer literals and built-in integer types. Cast a distinct named integer
 to a built-in integer type before subscripting.
+
+Given `type Scores = seq<i64>;` and `scores: Scores`, `count(scores)` has
+type `u64`, `scores[0]` has type `i64`, `1 in scores` has type `bool`, and
+`from x in scores select x` has type `seq<i64>`. The alias `x` has type
+`i64`. Given `type MaybeScores = optional<Scores>;` and `m: MaybeScores`,
+`exists m` has type `bool` and `require m` has type `Scores`.
+
+Sequence sources and operands of `count`, subscripting, `exists` and
+`require` resolve their types locally. For example, `count([1])` has type
+`u64`, while `count([])` and `from x in [] select x` lack an element type.
 
 A query result can be the operand of `exists` or `require` with optional
 parentheses. For example, `exists from p in Person select p` tests whether
@@ -326,17 +413,11 @@ otherwise. Only the selected branch executes. For example, an empty
 codespan successor lookup can select the end-of-file branch without failing
 on the other branch's `require`. Both branches undergo static checking.
 
-The `then` and `else` branches must have the same type, which is also the
-result type of the expression. A concrete type in either branch supplies
-the expected type for a literal in the other. The ordinary literal rules
-apply, including range checks and adaptation to named types.
-
-When both branches are literals of the same scalar class, the conditional
-takes that class’s default type (`i64` for integers, `bool` for Booleans,
-and `text` for text). Both literals must fit. Different literal classes
-are a type error. If neither branch supplies a concrete type and the
-literals have no default (for example, two `none` branches), the
-conditional is also a type error.
+Resolve the `then` and `else` branches to a common concrete type using the
+[literal rules](#literals-construction-and-conversions). That type is also
+the result type of the expression. For example, `if flag then some(1) else none`
+has type `optional<i64>`. With two `none` branches the element type is
+undetermined and the expression is a static error.
 
 Determine the result type from the branches before checking the enclosing
 assignment, argument or return. For example, `if flag then 0 else 1`
@@ -368,7 +449,8 @@ For example, given the identity-free declaration `table Label { name: text }`,
 `insert Label { name = "blue" };` creates a row. Both
 `let x = Label({ name = "blue" });` and `let x: Label = { name = "blue" };`
 are static errors. Table types have no standalone field constructor.
-An ordinary record type can hold prepared fields for a later insert.
+An ordinary record type can hold prepared fields for a later insert,
+which supplies them through a field initializer.
 
 Given `type Reviewer = Person;` and an existing `p: Person`,
 `Reviewer(p)` produces a `Reviewer` with the same row fields and origin
@@ -377,13 +459,30 @@ A field initializer cannot supply the `Person` argument, including for an
 identity-free table. `Reviewer` names a value type. The table is still
 `Person`, and direct whole-row reinsertion into it requires a `Person`.
 
+Field access on a record or row reads the field from the value. Given
+`type Card = { name: text }; type Profile = Card;` and `card: Profile`,
+`card.name` has type `text`. Given `r: Reviewer`, `r.name` reads the
+captured name and has the type declared on `Person`. For an identity-bearing
+`Person`, `r.id` returns the captured identity of type `ref<Person>`,
+even after the original row has been removed.
+
 An ordinary numeric ID field such as Ninja's `Job.id` has its declared
 integer operations. Its name alone creates neither a generated identity nor
-a reference constraint. A typed reference supplied by the host must come
-from the receiving store, including references nested in typed arguments.
-Opaque internals are uninspected. A foreign-store reference is an error.
-A stale same-store reference can still be compared. A lookup by that
-identity misses after deletion.
+a reference constraint. A stale same-store reference can still be
+compared. A lookup by that identity misses after deletion.
+
+A typed reference supplied by the host must come from the receiving
+store. This check follows references through records, optionals,
+sequences and row data fields, including named specializations. It skips
+opaque internals and the origin identity carried by a whole row. That
+identity still belongs to its source store and can resolve only there.
+
+For example, suppose `Person` has a generated identity and a single data
+field `name: text`. The host can pass a `Person` row from store A to a
+proc in store B. If the proc executes `insert Person p`, B issues a fresh
+identity for the new row. If the input row also contains a `team: ref<Team>`
+field pointing to a team in A, the ordinary reference check fails before
+the proc runs.
 
 ### Table field storage
 
@@ -395,6 +494,27 @@ can store a `MaybeScore`. A field of type `Scores`, or a record containing
 a `Scores` field, is a static error. All three types can be query results.
 Storage eligibility leaves nominal typing and argument checking unchanged.
 
+A table row type is ineligible as a stored field, both directly and inside
+a composite. This applies to every table, including identity-free ones,
+and to named specializations of row types. For example, given
+`type Reviewer = Person;`, both `snapshot: Person` and
+`snapshot: optional<Reviewer>` are invalid field declarations.
+
+To store a snapshot, declare a record of the data to keep and initialize
+it from the row's fields. Given `table Person { identity id, name: text }`,
+the following copies the person's name into an audit row.
+
+```text
+type PersonSnapshot = { name: text };
+table Audit { snapshot: PersonSnapshot }
+
+proc log_person(p: Person) {
+  insert Audit { snapshot = PersonSnapshot({ name = p.name }) };
+}
+```
+
+The snapshot carries only the fields declared by its record type.
+
 A reference is eligible as an entire field of type `ref<T>` or
 `optional<ref<T>>`, including named forms of those shapes. A record
 containing a reference is ineligible as a stored field. Checking a
@@ -403,8 +523,17 @@ An opaque value is likewise a leaf: the check examines only the
 Schemaforge type. At each successful edit boundary every stored required
 reference and every present optional reference must resolve.
 
-Navigating a reference reads the target in
-the current store state. An absent optional or missing target fails.
+Navigating a reference reads the target in the current store state and
+returns the field's declared type. Given `type Owner = ref<Person>;`
+and `owner: Owner`, `exists owner` tests liveness and `owner.name` reads
+the live row's name. Navigation fails if the target is missing.
+
+An optional with a reference element also supports direct navigation.
+Given `type MaybeOwner = optional<Owner>;` and `m: MaybeOwner`, `m.name`
+and `(require m).name` both yield the declared type of `Person.name`.
+Either form fails on absence or a missing target. The explicit `require`
+produces an `Owner` before the lookup. An optional record, row, sequence
+or nested optional requires `require` to access its contents.
 
 Removal clears surviving optional references to the removed rows in the
 same edit. A surviving required reference that would become dangling fails
@@ -413,14 +542,17 @@ the store retain their reference values and can become stale.
 
 A field may appear more than once in a single unique constraint.
 For example, `unique (x, x)` has the same effect as `unique (x)`.
-The same equality and, for an optional field, the same presence evidence
-cover every occurrence when proving a query matches at most one row.
+Two `unique` declarations in the same table are equivalent when they name
+the same set of fields, regardless of order or repetition. Declaring both
+`unique (x)` and `unique (x, x)`, or both `unique (x, y)` and `unique (y, x)`,
+is a static error.
 
-A stored field may appear in a `unique` constraint exactly when its type
-defines `==` and `!=`. Each field listed in a composite key must meet
-this requirement. Two participating rows conflict when the corresponding
-values of **every** listed field compare equal. Check presence at the
-outermost level of each listed optional field. If any is absent, the row
+A `unique` clause may name only declared data fields of its table whose
+types define `==` and `!=`. A generated identity is already unique and
+listing it in a `unique` clause is a static error. Two participating rows
+conflict when the corresponding values of **every** listed field compare
+equal. Check presence at the outermost level of each listed optional
+field. If any is absent, the row
 skips that constraint. Otherwise compare each complete field value using
 ordinary equality. Constraint checks apply to the resulting edit state,
 including rows changed together.
@@ -453,16 +585,65 @@ apply to every declaration.
 
 A query evaluates when reached. It sees the current private state of an
 enclosing proc. The resulting value reflects that evaluation across later
-edits. A pipeline has one source, a table or an expression producing a
-sequence. Nested queries can correlate with outer bindings.
+edits.
 
 A named query declares its return type with `-> T`. Its body is a
-`select` expression. Type the projection, apply the selector’s cardinality
-rule, and check that the resulting type matches `T`. For example, given
-`xs: seq<i64>`, `from x in xs select first x` matches a declaration of
-`-> optional<i64>`. Declaring `-> i64` for that body is a type error.
+`select` expression. For every `select`, resolve the projection locally,
+then determine the complete result type from the
+[selector](#ordering-and-cardinality). The declared return type of a named
+query or the surrounding use of an inline query checks the complete result
+type. Neither supplies type information to the projection. This applies to each
+selector, including `just_one`, whose result type is the projection type
+itself.
+
+For example, given `xs: seq<i64>`, the body `from x in xs select first x`
+has type `optional<i64>`. It fits a named query declaring
+`-> optional<i64>` or a local annotated `: optional<i64>`.
+
+In the examples below, `missing: optional<i64>` is an enclosing parameter
+and `type Point = { x: i64 };` supplies the record type. Each pipeline can
+be the body of a named query declared `-> R` or the initializer of a
+local binding `let result: R = …;`.
+
+| Pipeline | Result type `R` | Without local type information |
+| --- | --- | --- |
+| `from x in xs select cast<u8>(1)` | `seq<u8>` | `select 1` produces `seq<i64>`. |
+| `from x in xs select some(1)` | `seq<optional<i64>>` | `select some(none)` lacks a type for the inner optional's element. |
+| `from x in xs select maybe_one missing` | `optional<optional<i64>>` | `select maybe_one none` needs a locally determined optional type. |
+| `from x in xs select Point({ x = x })` | `seq<Point>` | `select { x = x }` needs a locally determined record type. |
+
+### Pipeline sources and aliases
+
+A `from` pipeline has one source. A bare table name, as in
+`from p in Person`, scans that table in the current store state. The other
+source form is a sequence-valued expression, as in `from p in saved_people`
+for `saved_people: seq<Person>`. Parentheses can group a sequence expression,
+including a nested query. A table name has no value in expressions, so
+`from p in (Person) select p` and `let rows = Person;` are static errors.
+
+The source expression and `limit` count use the enclosing scope. A sequence
+source binds the alias to its declared element type, including when the
+sequence or the element is a named type. The alias
+introduced by `from` is visible in `where`, the `order by` keys, and the
+terminal clause, including a `select` projection, a `take` operand or
+bulk insert field initializers. Nested queries can refer to enclosing
+bindings visible at the point where they appear.
+
+For example, this query selects people with at least one job. The inner
+`where` can use both the outer person alias `p` and the inner job alias `j`.
+
+```text
+from p in Person
+where exists (from j in Job where j.owner == p.id select j)
+select p
+```
 
 ### Pipeline evaluation
+
+Edit statements begin with `insert`, `update` or `delete`. Pipeline
+expressions begin with `from` and end with a `select`, `take` or `insert`
+clause. A direct insert of a row initializer, row value or sequence of row
+values begins with `insert` in both statement and expression position.
 
 Each clause processes the complete logical result of the preceding clause.
 
@@ -504,73 +685,55 @@ must be explicit. Ties can occur in either order, including for a sequence
 source. The [Ninja example](../examples/ninja.sf) uses descending priority
 and then its ordinary integer job ID to choose a particular winner.
 
+Each `order by` key must have a type that supports the ordering comparison
+`<`. In v1 this includes integers and text, including named types derived
+from either through any number of type declarations. Ascending order uses
+numeric order for integers and unsigned-byte lexicographic order for text.
+Descending order reverses the comparison. A key supplies no expected type
+to a literal, so integer and text literals without other type context use
+their ordinary defaults of `i64` and `text`.
+
+For example, given `type Priority = i64;` and `job.priority: Priority`,
+`order by job.priority desc` is valid. `order by 1` is also valid and
+ties all occurrences. Boolean, enum and optional keys are static errors,
+including named versions of those types. Equality support alone is
+insufficient, even for an optional whose element type supports ordering.
+
 `limit` counts rows before the final selector or projection. Its expression
-is evaluated once in query state and can use enclosing bindings, but cannot
-use the current row. Integer literals and built-in integer types are valid
-counts. Named integers require a cast. Zero selects no rows. A count larger
-than the remaining stream selects all of it. A negative count fails.
+is evaluated once in query state. Integer literals and built-in integer
+types are valid counts. Named integers require a cast. Zero selects no rows.
+A count larger than the remaining stream selects all of it. A negative count fails.
 Without an explicit order an unordered table limit can select different
 subsets. A sequence limit preserves its prefix.
 
-| Selector | Required evidence | Empty selection | Successful result |
+| Selector | Empty selection | Multiple occurrences | Successful result |
 | --- | --- | --- | --- |
-| Unqualified | None | Empty sequence | `seq<T>` |
-| `maybe_one` | Static at-most-one bound | Absent | `optional<T>` |
-| `just_one` | Static at-most-one bound | Failure | `T` |
-| `at_least_one` | None | Failure | Nonempty `seq<T>` |
-| `first`, `last` | Ordered input | Absent | `optional<T>` |
+| Unqualified | Empty sequence | Use all occurrences | `seq<T>` |
+| `maybe_one` | Absent | Failure | `optional<T>` |
+| `just_one` | Failure | Failure | `T` |
+| `at_least_one` | Failure | Use all occurrences | Nonempty `seq<T>` |
+| `first`, `last` | Absent | Use the first or last occurrence | `optional<T>` |
 
-A complete fixed unique key or generated identity proves an at-most-one
-bound. Equality must fix the row's key to a value independent of that row.
-For example, `f.path == path` fixes a unique path, whereas
-`f.path == f.path` does not. Optional key components must be known
-present at the same outer level used by the constraint. For the required
-unique `address` above, `where p.address == wanted` with `wanted: Address`
-fixes the complete key even when `wanted.unit` is absent. For a directly
-optional key field, equality alone to a possibly absent parameter is
-insufficient.
+Whether `maybe_one` or `just_one` receives the required number of
+occurrences is a runtime condition, checked after filtering, ordering
+and limiting. A cardinality failure occurs before evaluating the projection
+or applying the edit. An implementation may omit the check when it can
+prove the selector's cardinality requirement holds. For example, on a
+direct scan of `Person`, `where id == p.id` with an enclosing `id` binding
+fixes the generated identity and guarantees at most one match. That
+guarantee also holds for `where p.address == MaybeAddress(some(a))` when
+`address` is unique and `type MaybeAddress = optional<Address>;`.
+An absent `wanted: MaybeAddress` in `where p.address == wanted` can instead
+match multiple people with absent addresses and cause a cardinality failure.
 
-For this proof, collect the predicate’s outer `and` terms, descending
-through parentheses and nested `and`s. An equality can be the entire
-predicate. Every component of one key must be fixed by these terms.
-An `or` term can further filter the rows, but equalities inside its
-branches supply no key evidence.
+For `xs: seq<Person>`, `from p in xs where p.id == id select maybe_one p`
+fails if `xs` contains two occurrences of the same matching row. Each
+occurrence counts. Adding `limit 1` bounds the selection to one occurrence
+for either a table or a sequence. Earlier stages still follow the ordinary
+pipeline evaluation rules, even with `limit 0`.
 
-Suppose `email: optional<text>` is a unique field of `Person`. The lookup
-`where p.email == some(address)` fixes a present key for `address: text`.
-For `wanted: optional<text>`, the following also proves at most one row:
-
-```text
-from p in Person
-where (exists p.email) and p.email == wanted
-select maybe_one p
-```
-
-The explicit `exists` test on the same key field establishes presence for
-every matching row. When `wanted` is absent, the query returns `none`,
-even if many people have no email. Either order of the two conjuncts
-supplies the proof. Evaluation still short-circuits from left to right.
-The same proof applies to a named optional. For a unique field
-`address: MaybeAddress` and a parameter `wanted: MaybeAddress`,
-`(exists p.address) and p.address == wanted` fixes a present key.
-
-For example, if `p.id` is unique, `p.id == id and (p.active or p.pending)`
-proves at most one row. The predicate
-`(p.id == id and p.active) or (p.id == id and p.pending)` is a legal
-filter. With that predicate alone, `maybe_one` and `just_one` are static
-errors. The check uses the predicate as written, before optimization.
-
-A `limit` whose literal-only integer expression evaluates to 0 or 1
-establishes the same bound for `select`, `take`, `update` and `delete`.
-Use the ordinary [literal evaluation rules](#literals-construction-and-conversions).
-For example, `limit (2 - 1)` proves at most one row even without an
-`order by`. A larger limit or a runtime parameter supplies no bound of one
-on its own. Failure to establish a required bound is a static error.
-
-With `limit (1 - 1)`, the selector receives zero rows if earlier stages
-succeed. Thus `select maybe_one` yields `none` and `select just_one`
-fails at runtime. A sequence source supplies the order needed for
-`first` or `last`. A table source needs an explicit order.
+A sequence source supplies the order needed for `first` or `last`. A table
+source needs an explicit order.
 
 Ordinary `select` evaluates the projection for each row in its selected
 stream, including when the resulting sequence is only counted or tested
@@ -657,12 +820,49 @@ recursion limit or guarantee of tail-call optimization. Stack exhaustion
 follows the host runtime's behavior.
 
 **Insert.** `insert T { … }` supplies the complete data fields for one new row.
-A statement needs no identity on the destination. A value-producing insert
-requires an identity-bearing table and yields `ref<T>`. For bulk insertion,
-`insert T from x in source values { … };` forms a single edit. A pipeline
-ending in `insert T { … }` yields `seq<ref<T>>` in input order when used as a
-value. Empty input inserts nothing. A single-row insert also accepts a whole-row value of the
-destination table's type. For example, `insert Person p` inserts a new row
+A single-row insert can stand alone as a statement for any table. In
+expression position it requires an identity-bearing table and yields
+`ref<T>`.
+
+A bulk insert statement starts with `insert` and may target any table.
+For `names: seq<text>` and `table Label { name: text }`, this statement
+inserts one label per name.
+
+```text
+insert Label from name in names values { name = name };
+```
+
+A bulk insert expression starts with `from` and ends with the `insert`
+clause. It requires an identity-bearing destination and yields
+`seq<ref<T>>` in the selected stream's order. For
+`table Person { identity id, name: text }`, this binding receives the
+new references.
+
+```text
+let refs = from name in names insert Person { name = name };
+```
+
+Both bulk forms perform a single edit and insert one row per occurrence
+after filtering, ordering and limiting. An empty stream inserts nothing
+and yields an empty sequence in expression position.
+
+To insert data from an ordinary record, specify the destination fields
+in a field initializer. For example, with `type PersonDraft = { name: text };`
+and `drafts: seq<PersonDraft>`, the first insert maps fields from a local
+record and the second maps fields from each record in the sequence.
+
+```text
+let draft = PersonDraft({ name = "Ana" });
+insert Person { name = draft.name };
+insert Person from d in drafts values { name = d.name };
+```
+
+`insert Person draft;` and `insert Person drafts;` are static errors.
+This rule applies to named and anonymous records, including records whose
+field names and types match the table's data fields exactly.
+
+A single-row insert also accepts a whole-row value of the destination
+table's type. For example, `insert Person p` inserts a new row
 using the data fields of `p`. If the table declares an identity, the store
 generates a fresh one. The input value retains its original identity. A
 row obtained by `select` can still be live; a row removed by `take` keeps
@@ -692,15 +892,30 @@ intermediate uniqueness failure.
 
 **Delete and take.** `delete` removes rows. `take` removes exactly the rows
 it returns and yields their pre-edit values. Both target stored table rows.
-To remove rows identified by a sequence, filter the table by membership.
-Duplicate references select the same table row only once. A taken identity
-is stale after the edit.
+A `take` pipeline must use a table as its `from` source and name that
+pipeline's row alias after `take` and any cardinality qualifier. For example,
+`from p in Person take p` removes rows from `Person`.
+`from p in Person take Other` and `from p in saved_people take p`, where
+`saved_people: seq<Person>`, are static errors.
+
+To remove rows identified by a sequence `ids: seq<ref<Person>>`, use
+`from p in Person where p.id in ids take p`. Each matching table row is
+selected once, even if its reference appears multiple times in `ids`. A
+taken identity is stale after the edit.
 
 Update, delete and take accept filters, ordering and limits. The three
 cardinality qualifiers count selected rows, including those whose assigned
-values happen to be unchanged. They use the same proofs and empty-stream
-rules as selection. Update and delete are resultless statements. Take's
-result shape follows the selector table with the table row type as `T`.
+values happen to be unchanged. They use the same cardinality checks as
+selection, before assignments are evaluated or rows are removed. Update
+and delete are resultless statements. The result shape of `take` follows
+the selector table with the table row type as `T`. A sequence result
+preserves the order of the selected stream after `order by` and `limit`.
+For example, in the [VFS schema](../examples/vfs.sf), the following removes
+up to ten pending changes and returns them in ascending ticket order:
+
+```text
+from change in Pending order by change.ticket limit 10 take change
+```
 
 ## Host results and failures
 
@@ -717,10 +932,20 @@ release all its owning handles at that step.
 
 An ordinary error contains only its built-in diagnostic. Callers retain
 inputs needed for retry. The diagnostic identifies the failing check and
-its source location when it originates in schema code. A constraint
-failure also identifies the table and constraint. Conflicting values are
-omitted. The first failure in a permitted evaluation order is reported.
-An insert that violates two unique keys may report either.
+its source location when it originates in schema code. For an edit that
+violates a constraint, it gives the edit's source location and identifies
+the affected constraint. A uniqueness failure identifies the table and
+the source location of its `unique` clause. A stored-reference integrity
+failure identifies the table and field holding the reference. For a
+deletion blocked by a required reference, this is the surviving row's
+table and field.
+
+In the [VFS example](../examples/vfs.sf), inserting a duplicate path
+identifies the insert and the `unique (path)` clause in `Path`. Deleting
+a `Path` row still referenced by a surviving `Pending` row identifies
+the delete and `Pending.file`. Conflicting values are omitted. The first
+failure in a permitted evaluation order is reported. An insert that
+violates two unique keys may report either.
 
 | Operation | Observable cause |
 | --- | --- |
@@ -729,16 +954,17 @@ An insert that violates two unique keys may report either.
 | Sequence subscript or limit | Invalid index or negative limit, respectively |
 | `require` | Absent optional |
 | `just_one` or `at_least_one` | Required selection empty |
+| `maybe_one` or `just_one` | More than one selected occurrence |
 | `assert` | Condition evaluated to false |
 | Edit that violates a constraint | Affected uniqueness or stored-reference integrity check |
 | Reference navigation | Absent reference or missing target |
-| Host reference argument | Originates in a different store |
+| Host argument containing a typed reference | Reference originates in a different store |
 
 Allocation, stack exhaustion and host resource cleanup failures follow the binding and
 runtime. Any failure exposed as an ordinary Schemaforge error must honor
-the whole-call rollback and diagnostic contract. In particular, wrong-store
-input fails even when its numeric representation happens to match a live
-row in the receiving store.
+the whole-call rollback and diagnostic contract. A foreign typed reference
+in a host argument fails validation even when its numeric representation
+matches a live row in the receiving store.
 
 ## Worked example
 

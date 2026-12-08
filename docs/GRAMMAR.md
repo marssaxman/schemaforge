@@ -42,9 +42,19 @@ constraint on squares is checked after both assignments.
 
 ## Tokens
 
-- An `.sf` source file must be valid UTF-8. A malformed byte sequence anywhere in the file is a source error.
-- Whitespace and newlines separate tokens. A `//` comment runs to the end
-  of its line. Statements end with `;`; a block ends with `}`.
+- An `.sf` source file must be valid UTF-8. A malformed byte sequence
+  anywhere in the file or a leading UTF-8 BOM is a source error.
+- Outside strings and comments, whitespace consists of ASCII space,
+  horizontal tab, LF and CRLF. LF and CRLF are line endings. A lone CR or
+  a non-ASCII space between tokens is a source error. For example,
+  `dialect 1;\r\nschema demo;` is valid with the indicated CRLF line ending.
+- A `//` comment runs to the next LF or CRLF, or to the end of the file.
+  Strings and comments may contain Unicode text. Statements end with `;`
+  and blocks end with `}`.
+- At each token boundary, use the longest matching token. Adjacent `>=`
+  is one comparison token, including where the grammar expects a closing
+  type delimiter. `let x: optional<i64>=none;` is a syntax error. Write
+  `let x: optional<i64> = none;` to separate the delimiter and assignment.
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*` and are case-sensitive.
   The single underscore is reserved. Every quoted word in the productions
   below is a reserved keyword except `dialect`, which has special meaning only
@@ -124,8 +134,10 @@ identifier_list = identifier, { ",", identifier }, [ "," ] ;
 Repeated declarations in a single namespace are static errors, including duplicate
 field names and enum members. See [names and scope](LANGUAGE_SPEC.md#names-and-scope).
 
-The identifiers in `unique (a, b)` name fields of the table. A field may be listed more than once. Type
-checking requires each field to support equality and inequality.
+The identifiers in `unique (a, b)` name data fields of the table that
+support equality and inequality. A field may be listed more than once in
+one clause. See the [uniqueness rules](LANGUAGE_SPEC.md#table-field-storage)
+for equivalent declarations.
 
 The `identifier` before `=` in a `set` assignment names a destination
 data field, just as a field label does in an insert. An `update` or
@@ -148,9 +160,16 @@ proc refresh_sizes(xs: seq<i64>) {
 ```
 
 A `from_pipeline` introduces one source followed by optional `where`,
-`order by` and `limit` clauses in that order. The enclosing production
-supplies the terminal verb. See [pipeline evaluation](LANGUAGE_SPEC.md#pipeline-evaluation)
-for the rows and failures observed at each stage.
+`order by` and `limit` clauses in that order. The bulk insert statement
+starts with `insert`, followed by the destination, the pipeline and
+`values`. The bulk insert expression starts with the pipeline and ends
+with `insert` and its operands, as `select` and `take` expressions do.
+See [pipeline evaluation](LANGUAGE_SPEC.md#pipeline-evaluation) for the
+rows and failures observed at each stage.
+
+In a `take_expr`, the source must be a table and the final identifier
+names the row alias introduced by `from`. See
+[Delete and take](LANGUAGE_SPEC.md#procedures-and-edits).
 
 ## Expressions
 
@@ -188,10 +207,12 @@ Binary arithmetic and Boolean chains group to the left. Write
 
 The final projection of a query is an expression. In
 `from x in T select x.id == id`, equality is part of the projection.
-Parenthesize the entire query to use its result as a binary operand. A complete query
-fits directly in a call argument. A source after `in` is a postfix
-expression, so a nested query used as the source needs parentheses.
-Use `(require x) + 1` to extract before adding.
+Parenthesize the entire query to use its result as a binary operand. A
+complete query fits directly in a call argument. The `from_pipeline`
+production parses the source after `in` as a postfix expression. The
+[source rules](LANGUAGE_SPEC.md#pipeline-sources-and-aliases) admit a bare
+table name or a sequence-valued expression. A nested query used as the
+source needs parentheses. Use `(require x) + 1` to extract before adding.
 
 Both forms of `if` take an `expr` as their condition. In the expression
 form, `then` marks the end of the condition. For example,
@@ -234,23 +255,20 @@ value-returning proc’s block.
 
 The grammar admits some expressions that need semantic checks. For
 example, [table field storage](LANGUAGE_SPEC.md#table-field-storage) depends on
-the field’s type definition. Assignment targets must be data fields, a named query's body is
-read-only, and `maybe_one` requires proof of at most one row. For example,
-`limit (2 - 1)` supplies that proof through ordinary literal evaluation.
-For an optional unique field, `(exists p.email) and p.email == wanted`
-tests presence and fixes the value, including when the field and parameter
-share a named optional type. Equality to a fixed, required record
-key covers all its fields, including optional members. A key equality repeated in branches
-of an `or` supplies no such proof.
-The [ordering and cardinality rules](LANGUAGE_SPEC.md#ordering-and-cardinality)
-specify which proofs the compiler accepts.
+the field’s type definition. Assignment targets must be data fields and a
+named query's body is read-only. The
+[ordering and cardinality rules](LANGUAGE_SPEC.md#ordering-and-cardinality)
+define how `maybe_one` and `just_one` handle multiple matches.
 
 ## Reinserting a row
 
 Braces after the destination in `insert T { … }` supply the new row’s
 fields. The operand of `insert_expr` can also be an existing row of type
-`T` or a sequence of those rows. A table name in a constructor call such as
-`Label({ name = "blue" })` parses as a call and fails type checking.
+`T` or a sequence of those rows. An ordinary record supplies data
+through explicit field initializers as described under
+[Insert](LANGUAGE_SPEC.md#procedures-and-edits). A table name in a
+constructor call such as `Label({ name = "blue" })` parses as a call and
+fails type checking.
 
 ```text
 dialect 1;
