@@ -1,4 +1,5 @@
 // Candidate based on docs/case-studies/ripgrep.md. The host performs glob matching.
+dialect 1;
 schema ignore_rules;
 
 type RuleInfo = {

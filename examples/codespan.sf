@@ -1,7 +1,9 @@
 // Candidate based on docs/case-studies/codespan.md. The host supplies
 // the UTF-8 byte length and one (ordinal, start) record per line.
+dialect 1;
 schema source_lines;
 
+// Copiable host value; a shared handle can avoid copying the underlying resource.
 opaque Source;
 
 type LineStart = { ordinal: i64, start: i64 };
@@ -56,7 +58,7 @@ query line_range(file: ref<File>, ordinal: i64) -> optional<ByteRange> {
   where line.file == file and line.ordinal == ordinal
   select maybe_one ByteRange({
     start = line.start,
-    end = if (exists next_line_start(file, ordinal))
+    end = if exists next_line_start(file, ordinal)
           then require next_line_start(file, ordinal)
           else line.file.byte_length,
   })
@@ -68,4 +70,9 @@ query file_length(id: ref<File>) -> optional<i64> {
   select maybe_one file.byte_length
 }
 
-// TODO: Add a query that returns a host borrow of the stored source.
+// Return a source value the caller can retain across store edits.
+query read_source(id: ref<File>) -> optional<Source> {
+  from file in File
+  where file.id == id
+  select maybe_one file.source
+}

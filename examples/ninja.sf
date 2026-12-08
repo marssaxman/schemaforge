@@ -1,5 +1,6 @@
 // Candidate based on docs/case-studies/ninja.md. The host supplies jobs
 // whose dependencies are ready, plus their priorities and existing pools.
+dialect 1;
 schema job_pools;
 
 type JobPhase = enum(Waiting, Ready, Running, Finished);

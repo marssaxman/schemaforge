@@ -10,16 +10,31 @@ consumer. The analysis loop takes the pending map to process a batch.
 · [Mutation and drain](https://github.com/rust-lang/rust-analyzer/blob/2025-02-17/crates/vfs/src/lib.rs#L216-L308)
 · [Analysis caller](https://github.com/rust-lang/rust-analyzer/blob/2025-02-17/crates/rust-analyzer/src/global_state.rs#L302-L365)
 
-**Candidate schema.** `Path` retains its generated reference across
-deletion and recreation. `Pending` refers to that row and has one event
-per path. `put` and `remove` derive the event from the current path state,
-then combine it with the existing pending event in the same proc. A
-replacement keeps the first event's ticket. `drain` takes the pending
-rows in ticket order. Path lookup hides deleted files and marks excluded
-ones. Iteration selects existing files. The host supplies normalized
-paths, content hashes and opaque content. `put` and `remove` return a
-Boolean. They discard unused and superseded contents on success. The
-drain returns `seq<Pending>`, using the table name as the element type.
+**Candidate schema.** `opaque Contents;` is a copiable host value, such as
+a shared owning handle to bytes. Reusing it in several fields or calls is
+permitted and need not copy the underlying byte buffer. `Path` retains its
+generated reference across deletion and recreation. `Pending` refers to
+that row and has one event per path. `put` and `remove` combine the new
+change with the pending event in the same proc, preserving its first ticket. In `record_change`, the existing ticket and
+the incremented ticket have type `u64`. The first-ticket literal `0`
+therefore also takes type `u64`.
+`drain` removes pending rows and returns their values in ticket order.
+
+The host supplies normalized paths, hashes and content values. It calls
+`put`, `remove`, `add_excluded` and `drain` for this trace. The
+`record_change` helper expects a live path and event metadata consistent
+with the path edit in the calling proc. `put` and `remove`
+return Boolean results and discard unused/superseded values on success.
+The return type seq<Pending>, its rows and optional<Contents> fields have
+ordinary value semantics. some(contents), the nested record_change call,
+insert and return require no ownership-use analysis or move operation.
+Rollback restores the store values. A failed call returns only a diagnostic.
+A caller that needs the new contents for retry keeps a copy before calling.
+
+For shared handles, discarding a pending/input value releases that handle;
+other retained handles may keep the bytes alive. The trace compares bytes,
+logical changes and ticket order, without promising raw-resource exclusive
+transfer, exact copy counts or a fixed destructor order.
 [Example source](../../examples/vfs.sf)
 [Lookup and iteration](https://github.com/rust-lang/rust-analyzer/blob/2025-02-17/crates/vfs/src/lib.rs#L176-L208)
 
@@ -34,7 +49,8 @@ drain returns `seq<Pending>`, using the table name as the element type.
 of two snapshots. With pending changes for two paths, a later replacement
 keeps its original place in the drain order. Writes and removals for an
 excluded path leave its state and pending changes alone. To exercise
-ownership, inject a failure after replacing a pending row, and after
-taking a batch. In either case the original pending rows still own their
-contents when the call fails. A successful drain moves each payload to
-the caller exactly once.
+rollback, inject a failure after replacing a pending row, and after
+taking a batch. In either case the original pending row values and contents
+are restored when the call fails. A successful drain returns the expected
+content values and empties Pending; the host owns its returned handles,
+which may share resources with handles retained elsewhere.

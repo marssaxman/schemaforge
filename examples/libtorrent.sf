@@ -1,6 +1,7 @@
 // Candidate based on docs/case-studies/libtorrent.md.
 // The host registers the fixed set of piece numbers before reporting
 // availability. Peer IDs and reported piece numbers come from the host.
+dialect 1;
 schema piece_availability;
 
 table Piece {

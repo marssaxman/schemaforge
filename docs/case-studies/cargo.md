@@ -16,7 +16,9 @@ the original values. `Reason(parent, target, declaration)` is unique on
 the whole triple, and `Replacement` is unique on its original ID.
 
 `neighbors` selects one row per original package with reasons from the
-requested parent. A nested lookup collects those declarations. The result
+requested parent. A nested lookup collects those declarations. The named
+`Neighbor` result contains a sequence of declaration IDs, so it can be
+returned to the host but cannot itself be stored in a table field. The result
 carries the original ID and a target ID, which can reflect a replacement.
 `transitive_neighbors` returns one qualifying declaration per original
 target with any transitive reason. It chooses the smallest declaration

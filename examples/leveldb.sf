@@ -1,9 +1,12 @@
 // Candidate based on docs/case-studies/leveldb.md. It covers the
-// replacement, pinning, and reclamation trace. Host payload reads are open.
+// replacement, pinning, reclamation, and payload reads through a pin.
+dialect 1;
 schema cache;
 
+// Copiable host value; a shared handle can avoid copying the underlying resource.
 opaque Payload;
 
+// Result fields are values; copied payload handles may share the same host resource.
 type InstallResult = { pin: ref<Pin>, retired: optional<Entry> };
 
 table Entry {
@@ -101,4 +104,9 @@ proc release(pin: ref<Pin>) -> optional<Entry> {
     take maybe_one entry;
 }
 
-// TODO: Add a borrowed query return that selects the payload through a live pin.
+// A released pin yields none. A previously returned payload remains usable.
+query read_payload(pin: ref<Pin>) -> optional<Payload> {
+  from p in Pin
+  where p.id == pin
+  select maybe_one p.entry.payload
+}

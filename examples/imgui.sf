@@ -1,4 +1,5 @@
 // Candidate based on docs/case-studies/imgui.md.
+dialect 1;
 schema selection;
 
 // The host expands display ranges into asset edits in request and traversal

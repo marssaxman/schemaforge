@@ -1,4 +1,5 @@
 // Candidate based on docs/case-studies/mpd.md. Entry IDs distinguish repeated songs.
+dialect 1;
 schema music_queue;
 
 type RankAssignment = { entry: ref<Entry>, rank: u64 };

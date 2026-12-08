@@ -1,5 +1,6 @@
 // Candidate based on docs/case-studies/cargo.md. The host registers packages
 // and supplies canonical IDs for packages and declarations.
+dialect 1;
 schema resolved_dependencies;
 
 type RawReason = { target: i64, declaration: i64 };

@@ -1,8 +1,10 @@
 // Candidate based on docs/case-studies/vfs.md. The host supplies normalized
 // paths and content hashes. This demo discards unused or superseded
 // contents on success and returns the pending payloads from drain.
+dialect 1;
 schema virtual_files;
 
+// Copiable host value; a shared handle can avoid copying the underlying resource.
 opaque Contents;
 
 type FileState = enum(Deleted, Excluded, Existing);
@@ -109,6 +111,7 @@ proc add_excluded(path: text) {
   insert Path { path = path, state = FileState.Excluded, hash = none };
 }
 
+// Remove pending rows and return their values; resource lifetime follows host handles.
 proc drain() -> seq<Pending> {
   let rows = from change in Pending order by change.ticket take change;
   return rows;

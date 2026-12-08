@@ -9,7 +9,9 @@ binary-searches those starts. Two files may have the same display name.
 · [File IDs and delegation](https://github.com/brendanzab/codespan/blob/v0.11.1/codespan-reporting/src/files.rs#L351-L406)
 · [Diagnostic caller](https://github.com/brendanzab/codespan/blob/v0.11.1/codespan-reporting/src/term/views.rs#L84-L102)
 
-**Candidate schema.** The host supplies the source, its UTF-8 byte length,
+**Candidate schema.** `opaque Source;` is a copiable host value. A shared
+handle to immutable source text is one possible binding; copying the handle
+need not copy the text. The host supplies its UTF-8 byte length
 and `LineStart` records with explicit zero-based ordinals. The starts are
 0 and the byte offset after each LF, including an LF at the end. `add_file`
 inserts a `File`, uses its generated reference to insert all its `Line`
@@ -26,8 +28,9 @@ The demo accepts references issued by the same store, which keeps every
 file it has added. A host that exposes numeric IDs can report a missing
 file when looking up a reference, and can map a missing range to its own
 invalid-line error. The demo exercises the lookup and range behavior with
-the generated API. A proposed query would return a host borrow of the
-stored source by selecting its field on the file row.
+the generated API. `read_source(id)` returns an `optional<Source>`. A matching
+file yields a source value that the caller can still use after adding
+another file or dropping the store. A missing file yields `none`.
 
 | Operation | Observation |
 | --- | --- |

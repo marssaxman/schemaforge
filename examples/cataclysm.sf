@@ -1,4 +1,5 @@
 // Candidate based on docs/case-studies/cataclysm.md. The host owns monster objects.
+dialect 1;
 schema creature_tracker;
 
 type Square = { x: i64, y: i64, z: i64 };

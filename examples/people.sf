@@ -1,3 +1,4 @@
+dialect 1;
 schema people_demo;
 
 type PersonSummary = { name: text, id: i64 };
