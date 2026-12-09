@@ -71,12 +71,11 @@ proc admit(pool: i64) {
     return;
   }
 
-  let used = count(
+  let used =
     from job in Job
     where job.pool == pool and
           (job.phase == JobPhase.Ready or job.phase == JobPhase.Running)
-    select job.id
-  );
+    count;
   if used < depth {
     update job in Job
     where job.pool == pool and job.phase == JobPhase.Waiting

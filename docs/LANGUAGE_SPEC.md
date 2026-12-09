@@ -38,7 +38,7 @@ The built-in scalar type names (`bool`, `text` and the eight integer
 types), `some` and `count` are predeclared in that namespace.
 A declaration such as `proc count` is a duplicate-name error. These names
 are ordinary identifier tokens, so a table can declare a field named
-`count`.
+`count`. In pipeline terminal position, `count` denotes the terminal.
 
 A parameter, `let` binding or row alias must have a different name from
 every declaration and predeclared name in its schema. It must also be
@@ -702,10 +702,10 @@ have been evaluated and sees the current private state of an enclosing
 proc at that point. The resulting value reflects that evaluation across
 later edits. See [call evaluation](#procedures-and-edits).
 
-Every `select` is read-only in every context. Its source expression,
-`where` predicate, `order by` keys, `limit` count and projection are
-immutable, including those of nested selects. A proc can evaluate a
-mutating expression first and pass its result to a select through a binding.
+Pipelines ending in `select`, `exists` or `count` are read-only in every
+context. Their source expression, `where` predicate, `order by` keys,
+`limit` count and any projection are immutable. A proc can evaluate a
+mutating expression first and pass its result to a pipeline through a binding.
 For example, if `make_rows()` returns `seq<i64>` and `next_limit()` returns
 `u64`, and both are procs, the following is valid:
 
@@ -758,36 +758,44 @@ local binding `let result: R = …;`.
 
 ### Pipeline sources and aliases
 
-A `from` pipeline has one source. A bare table name, as in
-`from p in Person`, scans that table in the current store state. The other
-source form is a sequence-valued expression, as in `from p in saved_people`
-for `saved_people: seq<Person>`. Parentheses can group a sequence expression,
-including a nested query. A table name has no value in expressions, so
-`from p in (Person) select p` and `let rows = Person;` are static errors.
+A `from` pipeline has one source. A bare table name as the source scans
+that table in the current store state. A sequence-valued expression
+supplies its occurrences. Either source can follow `from` directly. For
+example, `from Person count` counts the table rows, and
+`from saved_people limit 10 count` counts up to ten occurrences of
+`saved_people: seq<Person>`. Parentheses can group a sequence expression,
+including a nested pipeline. A table name has no value in expressions, so
+`from (Person) count` and `let rows = Person;` are static errors.
 
-The source expression and `limit` count use the enclosing scope. A sequence
-source binds the alias to its declared element type, including when the
-sequence or the element is a named type. The alias
-introduced by `from` is visible in `where`, the `order by` keys, and the
-terminal clause, including a `select` projection, a `take` operand or
-bulk insert field initializers. Nested queries can refer to enclosing
-bindings visible at the point where they appear.
+The optional `p in` before the source introduces a row alias. For example,
+`from p in Person select p.name` binds `p` to the current row. Without a
+row binding, names in clauses resolve in the enclosing scope. Given
+`enabled: bool`, `from Person where enabled count` returns the table's
+row count when `enabled` is true and zero when it is false.
+
+The source expression and `limit` count always use the enclosing scope.
+For a sequence source, a row alias has the sequence's declared element
+type, including when the sequence or the element is a named type. The
+alias is visible in `where`, the `order by` keys, and terminal operands
+such as a `select` projection, a `take` operand or bulk insert field
+initializers. Nested queries can refer to enclosing bindings visible at
+the point where they appear.
 
 For example, this query selects people with at least one job. The inner
 `where` can use both the outer person alias `p` and the inner job alias `j`.
 
 ```text
 from p in Person
-where exists (from j in Job where j.owner == p.id select j)
+where from j in Job where j.owner == p.id exists
 select p
 ```
 
 ### Pipeline evaluation
 
 Edit statements begin with `insert`, `update` or `delete`. Pipeline
-expressions begin with `from` and end with a `select`, `take` or `insert`
-clause. A direct insert of a row initializer, row value or sequence of row
-values begins with `insert` in both statement and expression position.
+expressions begin with `from` and end with a terminal verb. A direct insert
+of a row initializer, row value or sequence of row values begins with
+`insert` in both statement and expression position.
 
 Each clause processes the complete logical result of the preceding clause.
 
@@ -799,10 +807,28 @@ Each clause processes the complete logical result of the preceding clause.
    surviving occurrence and orders the stream by those keys.
 4. `limit`, when present, evaluates its count once and takes the corresponding
    prefix of that stream.
-5. The terminal verb consumes the resulting stream. For `select`, the
-   selector determines which projections to evaluate. For `take` or a bulk
-   insert, the resulting rows determine the edit. Update and delete use
+5. The terminal verb consumes the resulting stream. Update and delete use
    the same selection rules.
+
+| Terminal | Result |
+| --- | --- |
+| `select` | Projects values according to its [selector](#ordering-and-cardinality). |
+| `take` | Removes selected table rows and returns their pre-edit values according to its selector. |
+| `insert` | Inserts one row per occurrence into the identity-bearing destination and returns the new references. |
+| `exists` | Returns `true` if at least one occurrence reaches the terminal, otherwise `false`. |
+| `count` | Returns the number of occurrences as a checked `u64`. |
+
+The `exists` and `count` terminals take just the input stream. Each
+occurrence counts separately, including repeated elements of a sequence
+source. For example, given `xs: seq<i64>` containing `[5, 5, 9]`,
+`from n in xs where n == 5 count` returns `2`. A filter or limit that leaves
+the stream empty gives `false` for `exists` and `0` for `count`.
+
+These terminals evaluate no projection. Applying the standalone `exists`
+or `count` operation to the result of a `select` first evaluates that
+`select`, including its projection. The standalone operations also work
+on existing sequence values, and prefix `exists` can still test optional
+presence or reference liveness.
 
 If a stage fails, that failure ends the pipeline. A later limit, selector
 or consumer cannot suppress it. Short-circuiting within a predicate still
@@ -822,11 +848,15 @@ For a sequence parameter `xs: seq<i64>` containing `[2, 0]`:
 | Expression | Outcome |
 | --- | --- |
 | `from n in xs where 10 / n > 1 limit 1 select n` | Fails on the second predicate, even though the first row passes. |
+| `from n in xs where 10 / n > 1 exists` | Fails on the second predicate, even though the first row passes. |
 | `from n in xs order by 10 / n limit 0 select n` | Fails computing the sort key for zero. |
+| `from n in xs order by 10 / n limit 0 count` | Fails computing the sort key for zero before reaching the limit. |
 | `from n in xs where n != 0 order by 10 / n select n` | Returns `[2]`. The zero never reaches the sort. |
 | `from n in xs limit 0 select 10 / n` | Returns an empty sequence. The projection has no input. |
 | `from n in xs select first 10 / n` | Returns `some(5)`. Only the first occurrence is projected. |
+| `from n in xs count` | Returns `2`. There is no projection. |
 | `count(from n in xs select 10 / n)` | Fails evaluating the inner projection before the count. |
+| `exists (from n in xs select 10 / n)` | Fails evaluating the inner projection before the presence test. |
 
 ### Ordering and cardinality
 
@@ -955,7 +985,7 @@ even for branches and operands that runtime evaluation may skip.
 
 | Context | Rules for effects |
 | --- | --- |
-| Named query bodies and all select clauses | Immutable, including those evaluated inside a proc |
+| Named query bodies and all clauses of read-only pipelines | Immutable, including those evaluated inside a proc |
 | Edit inputs, including selection clauses, insert operands and update assignments | Immutable. Compute inputs against the edit's starting state. |
 | Proc initializers, returns, statement `if` conditions and `assert` conditions | May use a value-producing insert, a take, or a call to a value-returning proc. |
 | Call arguments | Inherit the effect context of the call site. |
@@ -1136,11 +1166,12 @@ twice in a `set` clause is a compile-time error.
 **Delete and take.** `delete` removes the selected rows and has no result.
 `take` removes the same way and returns the selected rows' values from
 the edit's starting state. Both target stored table rows.
-A `take` pipeline must use a table as its `from` source and name that
-pipeline's row alias after `take` and any cardinality qualifier. For example,
+A `take` pipeline requires a table source and a row binding. The operand
+after `take` and any cardinality qualifier must name that alias. For example,
 `from p in Person take p` removes rows from `Person`.
-`from p in Person take Other` and `from p in saved_people take p`, where
-`saved_people: seq<Person>`, are static errors.
+`from Person take p`, `from p in Person take Other` and
+`from p in saved_people take p`, where `saved_people: seq<Person>`, are
+static errors.
 
 To remove rows identified by a sequence `ids: seq<ref<Person>>`, use
 `from p in Person where p.id in ids take p`. Each matching table row is

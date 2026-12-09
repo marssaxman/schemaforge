@@ -14,7 +14,7 @@ table Entry {
 }
 
 proc append(song: text) -> ref<Entry> {
-  let size = count(from entry in Entry select entry.id);
+  let size = from Entry count;
   let id = insert Entry {
     song = song, position = size, playback_rank = size,
   };
@@ -73,7 +73,7 @@ query playback_rank_of(id: ref<Entry>) -> optional<u64> {
 }
 
 proc set_playback(ranks: seq<RankAssignment>) {
-  let size = count(from entry in Entry select entry.id);
+  let size = from Entry count;
   assert count(ranks) == size;
 
   let out_of_bounds =

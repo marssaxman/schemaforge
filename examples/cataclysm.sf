@@ -37,7 +37,7 @@ query monster_at_position(position: u64) -> optional<i64> {
 }
 
 proc add(monster: i64, square: Square) {
-  let position = count(from row in Roster select row.monster);
+  let position = from Roster count;
   insert Roster { monster = monster, position = position };
   insert Occupant { monster = monster, square = square };
 }

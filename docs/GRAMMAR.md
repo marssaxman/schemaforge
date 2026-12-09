@@ -57,9 +57,12 @@ constraint on squares is checked after both assignments.
   `let x: optional<i64> = none;` to separate the delimiter and assignment.
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*` and are case-sensitive.
   The single underscore is reserved. Every quoted word in the productions
-  below is a reserved keyword except `dialect`, which has special meaning only
-  in the initial [dialect header](LANGUAGE_SPEC.md#dialect-header). Host-language keywords have no effect on
-  lexical validity. `borrow`, `value` and `object` are ordinary identifiers.
+  below is a reserved keyword except `dialect` and `count`. Both are
+  identifier tokens with special meanings in specific positions. `dialect`
+  introduces the initial [dialect header](LANGUAGE_SPEC.md#dialect-header),
+  and `count` names a pipeline terminal when the parser expects one.
+  Host-language keywords have no effect on lexical validity. `borrow`,
+  `value` and `object` are ordinary identifiers.
 - An integer token consists of decimal digits with optional single
   underscores between digits. After removing underscores, only `0` may
   start with zero. The minus sign is a separate operator. See
@@ -117,13 +120,16 @@ update_stmt    = "update", [ cardinality ], edit_target, selection_clauses,
                  { ",", assignment }, ";" ;
 assignment     = identifier, "=", expr ;
 delete_stmt    = "delete", [ cardinality ], edit_target, selection_clauses, ";" ;
-edit_target    = identifier, [ "in", identifier ] ;
+edit_target    = [ row_binding ], identifier ;
+row_binding    = identifier, "in" ;
 
-from_pipeline  = "from", identifier, "in", postfix_expr, selection_clauses ;
+from_pipeline  = "from", [ row_binding ], postfix_expr, selection_clauses ;
 selection_clauses = [ "where", expr ], [ order_clause ], [ "limit", expr ] ;
-select_expr    = from_pipeline, "select", [ cardinality | "first" | "last" ], expr ;
-take_expr      = from_pipeline, "take", [ cardinality ], identifier ;
-bulk_insert_expr = from_pipeline, "insert", identifier, record ;
+pipeline_expr  = from_pipeline, pipeline_terminal ;
+pipeline_terminal = "select", [ cardinality | "first" | "last" ], expr
+                  | "take", [ cardinality ], identifier
+                  | "insert", identifier, record
+                  | "exists" | "count" ;
 cardinality    = "maybe_one" | "just_one" | "at_least_one" ;
 order_clause   = "order", "by", ( expr, [ sort_direction ]
                  | directed_key, ",", directed_key, { ",", directed_key } ) ;
@@ -162,24 +168,27 @@ proc refresh_sizes(xs: seq<i64>) {
 }
 ```
 
-A `from_pipeline` introduces one source. It shares the optional `where`,
-`order by` and `limit` clauses with `update` and `delete`, in that order.
-The bulk insert statement starts with `insert`, followed by the destination,
-the pipeline and
-`values`. The bulk insert expression starts with the pipeline and ends
-with `insert` and its operands, as `select` and `take` expressions do.
+A `from_pipeline` introduces one source, with an optional row binding.
+For example, `from Person count` counts the rows without binding them.
+`from p in Person where p.active count` binds `p` for the filter. All three
+forms beginning with `from`, `update` or `delete` share the row binding and
+the optional `where`, `order by` and `limit` clauses, in that order.
+In a pipeline expression, `select`, `take`, `insert`, `exists` or `count`
+completes that sequence. The `exists` and `count` terminals consist of
+just the verb. A bulk insert statement starts with `insert`, followed by
+the destination, the pipeline and `values`.
 See [pipeline evaluation](LANGUAGE_SPEC.md#pipeline-evaluation) for the
 rows and failures observed at each stage.
 
-In a `take_expr`, the source must be a table and the final identifier
-names the row alias introduced by `from`. See
+The `take` terminal requires a table source with a row binding. The final
+identifier names the alias introduced by `from`. See
 [Delete and take](LANGUAGE_SPEC.md#procedures-and-edits).
 
 ## Expressions
 
 ```ebnf
 expression_body = { let_binding }, expr ;
-expr           = select_expr | take_expr | insert_expr | bulk_insert_expr
+expr           = pipeline_expr | insert_expr
                | if_expr | require_expr | exists_expr | or_expr ;
 insert_expr    = "insert", identifier, expr ;
 if_expr        = "if", expr, "then", expr, "else", expr ;
@@ -221,7 +230,8 @@ The final projection of a query is an expression. In
 `from x in T select x.id == id`, equality is part of the projection.
 Parenthesize the entire query to use its result as a binary operand. A
 complete query fits directly in a call argument. The `from_pipeline`
-production parses the source after `in` as a postfix expression. The
+production parses the source as a postfix expression, after the optional
+row binding. The
 [source rules](LANGUAGE_SPEC.md#pipeline-sources-and-aliases) admit a bare
 table name or a sequence-valued expression. A nested query used as the
 source needs parentheses. Use `(require x) + 1` to extract before adding.

@@ -53,7 +53,7 @@ query pins_for(id: ref<Entry>) -> seq<ref<Pin>> {
 query reclaimable(id: ref<Entry>) -> optional<ref<Entry>> {
   from entry in Entry
   where entry.id == id and not (exists current_key(id))
-        and not (exists pins_for(id))
+        and not (from pin in Pin where pin.entry == id exists)
   select maybe_one entry.id
 }
 
