@@ -661,9 +661,10 @@ apply to every declaration.
 
 ## Queries
 
-A query evaluates when reached. It sees the current private state of an
-enclosing proc. The resulting value reflects that evaluation across later
-edits.
+A query evaluates when reached. A named query runs after its arguments
+have been evaluated and sees the current private state of an enclosing
+proc at that point. The resulting value reflects that evaluation across
+later edits. See [call evaluation](#procedures-and-edits).
 
 Every `select` is read-only in every context. Its source expression,
 `where` predicate, `order by` keys, `limit` count and projection are
@@ -871,18 +872,34 @@ even for branches and operands that runtime evaluation may skip.
 
 | Context | Rules for effects |
 | --- | --- |
-| All select clauses and named query arguments | Immutable, including inline and nested selects and queries invoked inside a proc |
+| Named query bodies and all select clauses | Immutable, including those evaluated inside a proc |
 | Edit inputs, including selection clauses, insert operands and update assignments | Immutable. Compute inputs against the edit's starting state. |
-| Proc initializers, returns, proc call arguments, statement `if` conditions and `assert` conditions | May use a value-producing insert, a take, or a call to a value-returning proc. |
+| Proc initializers, returns, statement `if` conditions and `assert` conditions | May use a value-producing insert, a take, or a call to a value-returning proc. |
+| Call arguments | Inherit the effect context of the call site. |
 | Proc call as a statement | May call any proc. On success, the caller discards any returned value and continues with the callee’s edits visible. Failure propagates and rolls back the top-level call. |
 
 A call to a value-returning proc yields its declared result type. The call
-requires a mutable context even if the callee only reads the store. For
-example, a proc can bind `let copy = duplicate(id);` and then pass `copy`
-to a named query. Calling `duplicate(id)` inside that query’s argument
-would be a static error. The same restriction applies to query predicates,
-projections and edit inputs. An expression-form `if` passes its enclosing
-context to its condition and both branches.
+requires a mutable context even if the callee only reads the store. An
+expression-form `if` passes its enclosing context to its condition and
+both branches.
+
+Evaluate a call's arguments in the caller's context before entering the
+callee's body. The body runs in its own effect context and sees the state
+after argument evaluation. If an argument fails, the body does not run
+and the top-level call rolls back.
+
+In a proc in the [MPD schema](../examples/mpd.sf), the following binding
+runs `append`, then the read-only `position_of` query sees the new entry.
+
+```text
+let position = position_of(append(song));
+```
+
+This has the same effect and result as binding the new entry's identity
+with `let id = append(song);` and then using `position_of(id)`. The nested
+call to `append` is a static error if the same expression occurs in a
+query body, a select clause or an edit input, since each of those call
+sites is immutable.
 
 For example, suppose `try_reserve(id)` is a proc returning `bool`. In a
 proc body, `if try_reserve(id) { … }` runs the call before choosing the
@@ -892,11 +909,10 @@ the entire top-level call, including those edits. A read-only query may
 supply either condition. Using `where try_reserve(id)` in a query is a
 static error.
 
-Arguments are evaluated before the call. An expression's effects precede its
-result. Sibling evaluation order is unspecified except where an operator
-imposes order. `assert condition;` runs in every build. A false condition
-aborts the call. Failure while evaluating the condition reports that
-underlying check.
+An expression's effects precede its result. Sibling evaluation order is
+unspecified except where an operator imposes order. `assert condition;`
+runs in every build. A false condition aborts the call. Failure while
+evaluating the condition reports that underlying check.
 
 In a proc declared `-> T`, every successful path must explicitly return
 a value. Each `return expr;` checks the expression against the declared
