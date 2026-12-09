@@ -614,10 +614,10 @@ diagnostic. If `m` holds a stale reference, extraction succeeds and field
 access fails with a missing-target diagnostic. `exists m` tests presence
 and is true in the stale-reference case.
 
-Removal clears surviving optional references to the removed rows in the
-same edit. A surviving required reference that would become dangling fails
-the edit. Rows removed together can reference each other. Copies outside
-the store retain their reference values and can become stale.
+The [edit evaluation rules](#edit-evaluation) specify when removal clears
+optional reference fields and when a surviving required reference causes
+an edit to fail. Copies outside the store retain their reference values
+and can become stale.
 
 A field may appear more than once in a single unique constraint.
 For example, `unique (x, x)` has the same effect as `unique (x)`.
@@ -860,13 +860,47 @@ evaluates its projection.
 
 ## Procedures and edits
 
-A top-level call is atomic. Statements execute in source order. Each edit
-reads its own starting state, computes its changes together and checks
-constraints immediately afterward. Later statements and nested calls see
-the edited state. Only successful completion of the top-level call publishes
-the changes. A failure, including a nested failure after a successful edit,
-restores the whole store to its pre-call state. Schemaforge does not undo
-external host actions on the resource behind a copied handle.
+Statements execute in source order. A top-level call keeps its changes
+private until it completes successfully. An ordinary failure anywhere in
+the call, including in a nested call, restores the store to its pre-call
+state. External host actions on the resource behind a copied handle are
+outside this rollback guarantee.
+
+### Edit evaluation
+
+Insert, update, delete and take follow the same steps.
+
+1. Start with the store state visible when the edit is reached. If the edit
+   selects rows, follow the [pipeline rules](#pipeline-evaluation) and
+   check any cardinality requirement on the resulting occurrences.
+   Compute the proposed row additions, assignments or removals. All edit
+   inputs are read-only and read the edit's starting state.
+2. Apply the proposed changes together. If the edit removes rows, set
+   optional reference fields in surviving rows to `none` wherever they
+   point to rows removed by this edit.
+3. Check uniqueness and stored-reference integrity on the resulting state.
+   A surviving required reference to a removed row fails this check. A
+   constraint failure reports the edit and the affected constraint as
+   described under [Host results and failures](#host-results-and-failures).
+4. On success, make the validated state visible to subsequent expressions,
+   statements and nested calls in the same top-level call. Yield the edit's
+   result if it has one.
+
+Each edit must pass its checks before the call proceeds. In the
+[Cataclysm example](../examples/cataclysm.sf), `swap` exchanges two unique
+squares in one update. Both assignments are in place when uniqueness is
+checked. Two separate updates that would create an intermediate duplicate
+fail at the first update.
+
+Two rows can reference each other and be removed in the same edit because
+neither row survives to the integrity check. If a third row has an optional
+reference to either, that field is cleared in the same edit. If a later
+statement fails, rollback restores both removed rows and the cleared field.
+
+An implementation can stage changes, fuse pipeline stages or avoid copies
+as long as it preserves the specified results, visible state and failures.
+
+### Effects and control flow
 
 A mutable context admits both read-only and mutating expressions. In an
 immutable context every subexpression must be read-only. This is checked
@@ -969,6 +1003,8 @@ Termination is the schema author's responsibility. V1 provides no portable
 recursion limit or guarantee of tail-call optimization. Stack exhaustion
 follows the host runtime's behavior.
 
+### Edit operations
+
 **Insert.** `insert T { … }` supplies the complete data fields for one new row.
 A single-row insert can stand alone as a statement for any table. In
 expression position it requires an identity-bearing table and yields
@@ -1000,9 +1036,9 @@ new references.
 let refs = from name in names insert Person { name = name };
 ```
 
-Both bulk forms perform a single edit and insert one row per occurrence
-after filtering, ordering and limiting. An empty stream inserts nothing
-and yields an empty sequence in expression position.
+Both bulk forms prepare one row per occurrence after filtering, ordering
+and limiting. An empty stream inserts nothing and yields an empty sequence
+in expression position.
 
 To insert data from an ordinary record, specify the destination fields
 in a field initializer. For example, with `type PersonDraft = { name: text };`
@@ -1030,11 +1066,14 @@ the data and has no result.
 
 Given `rows: seq<T>`, `insert T rows;` reinserts the sequence in one
 atomic edit. Each occurrence contributes its data fields once, including
-repeated occurrences of the same source row. For an identity-bearing table,
-each new row gets a distinct fresh identity. In value position the result
+repeated occurrences of the same source row. In value position the result
 is a `seq<ref<T>>` in input order. An empty sequence inserts nothing and
-yields an empty result in value position. A constraint failure anywhere in
-the batch rolls back the entire top-level call.
+yields an empty result in value position.
+
+Single-row, sequence and pipeline inserts all prepare the data fields,
+then add a row for each prepared set of fields. Each new row gets a
+distinct fresh identity if the table declares one. An insert applies all
+its additions in a single edit.
 
 Ordinary fields, including unique keys and references, copy as values. A
 reference pointing to the source row still designates that row. Inserting
@@ -1042,14 +1081,14 @@ a live row that conflicts with a unique key, or attempting to store a stale
 reference from a taken row, fails under the usual edit and rollback rules.
 See the [reinsertion example](GRAMMAR.md#reinserting-a-row).
 
-**Update.** `update` changes selected rows together. All assignment
-right-hand sides read the pre-edit values, so two fields can be swapped.
-Assigning the same field twice in a `set` clause is a compile-time error.
-The grammar's small program swaps two occupied squares without an
-intermediate uniqueness failure.
+**Update.** `update` replaces the assigned fields of the selected rows
+and has no result. Each right-hand side reads the edit's starting state,
+so two assignments can exchange field values. Assigning the same field
+twice in a `set` clause is a compile-time error.
 
-**Delete and take.** `delete` removes rows. `take` removes exactly the rows
-it returns and yields their pre-edit values. Both target stored table rows.
+**Delete and take.** `delete` removes the selected rows and has no result.
+`take` removes the same way and returns the selected rows' values from
+the edit's starting state. Both target stored table rows.
 A `take` pipeline must use a table as its `from` source and name that
 pipeline's row alias after `take` and any cardinality qualifier. For example,
 `from p in Person take p` removes rows from `Person`.
@@ -1063,13 +1102,12 @@ taken identity is stale after the edit.
 
 Update, delete and take accept filters, ordering and limits. For `update`
 and `delete`, a cardinality qualifier follows the verb, as in
-`delete just_one p in Person`. The three cardinality qualifiers count
-selected rows, including those whose assigned values happen to be
-unchanged. They use the same cardinality checks as
-selection, before assignments are evaluated or rows are removed. Update
-and delete are resultless statements. The result shape of `take` follows
-the selector table with the table row type as `T`. A sequence result
-preserves the order of the selected stream after `order by` and `limit`.
+`delete just_one p in Person`. The three qualifiers use the same
+cardinality checks as selection. They count selected rows, including
+those whose assigned values happen to stay the same. The result shape of
+`take` follows the selector table with the table row type as `T`. A
+sequence result preserves the selected stream's order after `order by`
+and `limit`.
 For example, in the [VFS schema](../examples/vfs.sf), the following removes
 up to ten pending changes and returns them in ascending ticket order:
 
