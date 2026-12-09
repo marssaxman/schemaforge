@@ -60,7 +60,7 @@ proc apply(edits: seq<SelectionEdit>) {
     ))
     values {
       asset = edit.asset,
-      ticket = if (exists highest) then (require highest) + 1 + edit.ordinal
+      ticket = if (exists highest) then require highest + 1 + edit.ordinal
                else edit.ordinal,
     };
 }

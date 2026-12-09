@@ -64,7 +64,7 @@ proc record_change(id: ref<Path>, incoming: ChangeKind, contents: optional<Conte
   let previous = pending_info(id);
   let highest = last_pending_ticket();
   let ticket = if (exists previous) then (require previous).ticket
-               else if (exists highest) then (require highest) + 1
+               else if (exists highest) then require highest + 1
                else 0;
   let kind = if incoming == ChangeKind.Delete or not (exists previous) then incoming
              else if (require previous).kind == ChangeKind.Create then ChangeKind.Create

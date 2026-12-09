@@ -476,11 +476,13 @@ Sequence sources and operands of `count`, subscripting, `exists` and
 `require` resolve their types locally. For example, `count([1])` has type
 `u64`, while `count([])` and `from x in [] select x` lack an element type.
 
-A query result can be the operand of `exists` or `require` with optional
-parentheses. For example, `exists from p in Person select p` tests whether
-the result sequence is nonempty. Given `id: ref<Person>`,
-`require from p in Person where p.id == id select maybe_one p` extracts the
-matching row and fails if there is none. Ordinary pipeline evaluation applies.
+Prefix `exists` can take a complete pipeline without parentheses. For
+example, `exists from p in Person select p` tests whether the result
+sequence is nonempty. `require` has unary precedence, so it takes a
+parenthesized pipeline or conditional as an operand. Given
+`id: ref<Person>`, `require (from p in Person where p.id == id select maybe_one p)`
+extracts the matching row and fails if there is none. Ordinary pipeline
+evaluation applies.
 
 `and` and `or` short-circuit from left to right. Both statement-form
 and expression-form `if` accept any expression of Boolean type as the

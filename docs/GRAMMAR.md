@@ -189,10 +189,9 @@ identifier names the alias introduced by `from`. See
 ```ebnf
 expression_body = { let_binding }, expr ;
 expr           = pipeline_expr | insert_expr
-               | if_expr | require_expr | exists_expr | or_expr ;
+               | if_expr | exists_expr | or_expr ;
 insert_expr    = "insert", identifier, expr ;
 if_expr        = "if", expr, "then", expr, "else", expr ;
-require_expr   = "require", expr ;
 exists_expr    = "exists", expr ;
 or_expr        = and_expr, { "or", and_expr } ;
 and_expr       = compare_expr, { "and", compare_expr } ;
@@ -200,7 +199,7 @@ compare_expr   = add_expr, [ ("==" | "!=" | "<" | "<=" | ">" | ">=" | "in"),
                             add_expr ] ;
 add_expr       = multiply_expr, { ("+" | "-"), multiply_expr } ;
 multiply_expr  = unary_expr, { ("*" | "/" | "%"), unary_expr } ;
-unary_expr     = ("not" | "-"), unary_expr | postfix_expr ;
+unary_expr     = ("not" | "-" | "require"), unary_expr | postfix_expr ;
 postfix_expr   = primary, { ".", identifier | arguments | "[", expr, "]" } ;
 arguments      = "(", [ expr, { ",", expr }, [ "," ] ], ")" ;
 primary        = identifier | integer | string | "true" | "false" | "none"
@@ -221,8 +220,8 @@ typing and effects.
 ### Grouping and precedence
 
 From tightest to loosest, postfix access, calls and subscripts bind first,
-then unary `-` and `not`, multiplication/division/remainder, addition and
-subtraction, one comparison or membership test, `and`, and `or`.
+then unary `-`, `not` and `require`, multiplication/division/remainder,
+addition and subtraction, one comparison or membership test, `and`, and `or`.
 Binary arithmetic and Boolean chains group to the left. Write
 `not (id in ids)` to negate membership.
 
@@ -231,12 +230,17 @@ The final projection of a query is an expression. In
 Parenthesize the entire query to use its result as a binary operand. A
 complete query fits directly in a call argument. The `from_pipeline`
 production parses the source as a postfix expression, after the optional
-row binding. The
-[source rules](LANGUAGE_SPEC.md#pipeline-sources-and-aliases) admit a bare
-table name or a sequence-valued expression. A nested query used as the
-source needs parentheses. Use `(require x) + 1` to extract before adding.
-Use `(require owner).name` to extract an optional reference before
-[reading a target field](LANGUAGE_SPEC.md#table-field-storage).
+row binding. The [source rules](LANGUAGE_SPEC.md#pipeline-sources-and-aliases)
+admit a bare table name or a sequence-valued expression. A nested query
+used as the source needs parentheses.
+
+`require x + 1` groups as `(require x) + 1`. `require row.owner` first reads
+the field `row.owner`, then extracts its value. Write `(require owner).name`
+to extract an optional reference before
+[reading a target field](LANGUAGE_SPEC.md#table-field-storage). Parenthesize
+a whole conditional or pipeline operand, as in
+`require (if flag then a else b)` or
+`require (from p in Person select maybe_one p)`.
 
 Both forms of `if` take an `expr` as their condition. In the expression
 form, `then` marks the end of the condition. For example,
@@ -248,8 +252,8 @@ literal adaptation. Two scalar literal branches of the same class use
 its default type. The enclosing effect context determines which [store effects](LANGUAGE_SPEC.md#procedures-and-edits)
 are legal in a condition.
 
-Both `exists` and `require` accept a complete query as their operand.
-For example, `exists from p in Person select p` has the same grouping as
+Prefix `exists` accepts a complete query as its operand. For example,
+`exists from p in Person select p` has the same grouping as
 `exists (from p in Person select p)`. The query includes its terminal
 projection. In `from p in Person where exists from j in Job
 where j.owner == p.id select j select p`, the first `select` projects the
