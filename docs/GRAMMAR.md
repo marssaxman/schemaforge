@@ -90,7 +90,7 @@ table_member   = identifier, ":", type
                | "unique", "(", identifier_list, ")" ;
 
 query_decl     = "query", identifier, parameters, "->", type,
-                 "{", select_expr, "}" ;
+                 "{", expression_body, "}" ;
 proc_decl      = "proc", identifier, parameters, [ "->", type ], block ;
 parameters     = "(", [ parameter, { ",", parameter }, [ "," ] ], ")" ;
 parameter      = identifier, ":", type ;
@@ -103,7 +103,8 @@ type           = identifier
 type_field     = identifier, ":", type ;
 
 block          = "{", { statement }, "}" ;
-statement      = "let", identifier, [ ":", type ], "=", expr, ";"
+let_binding    = "let", identifier, [ ":", type ], "=", expr, ";" ;
+statement      = let_binding
                | "return", [ expr ], ";"
                | "assert", expr, ";"
                | "if", expr, block, [ "else", block ]
@@ -177,6 +178,7 @@ names the row alias introduced by `from`. See
 ## Expressions
 
 ```ebnf
+expression_body = { let_binding }, expr ;
 expr           = select_expr | take_expr | insert_expr | bulk_insert_expr
                | if_expr | require_expr | exists_expr | or_expr ;
 insert_expr    = "insert", identifier, expr ;
@@ -193,12 +195,19 @@ unary_expr     = ("not" | "-"), unary_expr | postfix_expr ;
 postfix_expr   = primary, { ".", identifier | arguments | "[", expr, "]" } ;
 arguments      = "(", [ expr, { ",", expr }, [ "," ] ], ")" ;
 primary        = identifier | integer | string | "true" | "false" | "none"
-               | "(", expr, ")" | record | list | cast_expr ;
+               | paren_expr | record | list | cast_expr ;
+paren_expr     = "(", expression_body, ")" ;
 cast_expr      = "cast", "<", type, ">", "(", expr, ")" ;
 record         = "{", [ record_field, { ",", record_field }, [ "," ] ], "}" ;
 record_field   = identifier, "=", expr ;
 list           = "[", [ expr, { ",", expr }, [ "," ] ], "]" ;
 ```
+
+Query braces and expression parentheses enclose an `expression_body`.
+Each `let` ends with `;`. The required final expression supplies the
+result and has no trailing semicolon. Ordinary `(expr)` has no bindings.
+See [expression bodies](LANGUAGE_SPEC.md#expression-bodies) for scope,
+typing and effects.
 
 ### Grouping and precedence
 
@@ -253,9 +262,8 @@ Forward type names are resolved before checking [value type definitions](LANGUAG
 for cycles.
 
 The `statement` production accepts both `return;` and `return expr;`.
-The proc declaration determines which form type-checks. A named query
-returns its `select_expr` directly. The type checker applies the
-[structural return rules](LANGUAGE_SPEC.md#procedures-and-edits) to a
+The proc declaration determines which form type-checks. The type checker
+applies the [structural return rules](LANGUAGE_SPEC.md#procedures-and-edits) to a
 value-returning proc’s block.
 
 The grammar admits some expressions that need semantic checks. For

@@ -58,9 +58,10 @@ query line_range(file: ref<File>, ordinal: i64) -> optional<ByteRange> {
   where line.file == file and line.ordinal == ordinal
   select maybe_one ByteRange({
     start = line.start,
-    end = if exists next_line_start(file, ordinal)
-          then require next_line_start(file, ordinal)
-          else line.file.byte_length,
+    end = (
+      let next = next_line_start(file, ordinal);
+      if exists next then require next else line.file.byte_length
+    ),
   })
 }
 

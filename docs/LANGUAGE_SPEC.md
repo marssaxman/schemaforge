@@ -53,11 +53,13 @@ needed. A row binding qualifies field reads, as in `file.path`. See
 [Pipeline sources and aliases](#pipeline-sources-and-aliases) for its scope.
 
 Procedure blocks resolve statements in source order. Parameters are visible
-throughout the procedure body. Each `if` branch has its own scope, enclosing
-the bindings visible at the `if` statement. Branch bindings do not escape
-their block, so sibling branches may reuse a name. A `let` cannot reuse a
-visible binding in its own or an enclosing scope. A later `let` is not yet
-visible when an earlier statement or nested block is resolved.
+throughout their procedure or query body. Each statement-form `if` branch
+has its own scope, enclosing the bindings visible at the `if` statement.
+Branch bindings do not escape their block, so sibling branches may reuse
+a name. A `let` cannot reuse a visible binding in its own or an enclosing
+scope. A later `let` is not yet visible when an earlier statement or
+nested block is resolved. [Expression bodies](#expression-bodies) follow
+the same rules for their bindings.
 
 For example, the two branch bindings below are valid, as is the later
 outer binding. Moving the outer `let n = 3;` before the `if` makes the
@@ -229,7 +231,7 @@ Ordinary nominal typing still applies to assignments and comparisons.
 Resolve expressions depth-first. A literal can resolve to a form that
 retains its value or its already-resolved children until it is adapted
 to a concrete type. A typed boundary, such as an annotated local,
-parameter, proc return or field assignment, checks the resolved
+parameter, operation result or field assignment, checks the resolved
 expression. It can adapt a literal, including its literal children, to
 the destination type. Operators and queries resolve their own operands
 and determine their results using local information.
@@ -509,6 +511,33 @@ For `ticket: u64`, both `if flag then ticket else 0` and
 range of `u8`. With `signed: i64`, `if flag then signed else ticket` is
 a static error because the two concrete types differ.
 
+### Expression bodies
+
+A query body and a parenthesized expression share the same structure.
+Each contains zero or more `let` bindings followed by one result
+expression. Each binding has a semicolon. The result expression ends at
+the closing brace or parenthesis. Ordinary grouping `(expr)` is the case
+with no bindings.
+
+An expression body introduces a local scope. Resolve its bindings in
+source order, then resolve the result expression. At runtime, evaluate
+the initializers in that same order before evaluating the result. Each
+binding becomes visible after its initializer and stays inside the body.
+The usual [name and shadowing rules](#names-and-scope) apply.
+
+The body's result has the resolved type or literal form of its final
+expression. For example, `let small: u8 = (let n = 100; 1);` adapts the
+result literal `1` to `u8`. The unannotated binding `n` has type `i64`.
+When evaluation reaches a body, its initializers run before it yields
+the result, even if that result was folded during resolution.
+
+A query body is read-only. A parenthesized body inherits the effect
+context where it appears. The context applies to each initializer and
+the result expression. A runtime conditional can skip the whole body,
+but all of it is checked statically. For example,
+`if false then (let unused = 1 / 0; 7) else 9` is a source error under
+the [literal folding rules](#literal-folding-and-reification).
+
 ## Tables, identity and constraints
 
 The host may create multiple instances of one schema. `identity id` opts a
@@ -690,9 +719,21 @@ Using `make_rows()` as the source, `next_limit()` as an ordering key or
 `next_limit()` as the limit in that select is a static error. This applies
 even when the select occurs in a mutable proc context.
 
-A named query declares its return type with `-> T`. Its body is a
-`select` expression. For every `select`, resolve the projection locally,
-then determine the complete result type from the
+A named query declares its return type with `-> T`. Its braces contain an
+[expression body](#expression-bodies). The declared return type checks the
+resolved result expression and can adapt a literal at that boundary. For
+example, `query default_limit() -> u8 { 10 }` returns `10` as a `u8`.
+A query may bind a pipeline result and then count the values it selected.
+
+```text
+query active_count(states: seq<bool>) -> u64 {
+  let active = from state in states where state select state;
+  count(active)
+}
+```
+
+For every `select`, resolve the projection locally, then determine the
+complete result type from the
 [selector](#ordering-and-cardinality). The declared return type of a named
 query or the surrounding use of an inline query checks the complete result
 type. Neither supplies type information to the projection. This applies to each

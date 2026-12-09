@@ -106,7 +106,6 @@ proc release(pin: ref<Pin>) -> optional<Entry> {
 
 // A released pin yields none. A previously returned payload remains usable.
 query read_payload(pin: ref<Pin>) -> optional<Payload> {
-  from p in Pin
-  where p.id == pin
-  select maybe_one p.entry.payload
+  let found = pinned_entry(pin);
+  if exists found then some((require found).payload) else none
 }
