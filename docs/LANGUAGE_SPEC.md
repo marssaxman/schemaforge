@@ -72,17 +72,17 @@ if flag {
 let n = 3;
 ```
 
-In `update` and `delete`, `as p` binds the current row so expressions
-can read its fields as `p.field`. Omitting the alias leaves the current row
-unbound. Bare names in expressions follow ordinary lexical scope. For example,
-`limit` is evaluated outside the
-current row’s scope even when the edit declares an alias.
+In `update` and `delete`, a target of the form `p in Person` binds the
+current row to `p`, which is visible in `where`, `order by` and `set`.
+The target after `in` must name a table. A bare table name leaves the
+current row unbound. Bare names in expressions follow ordinary lexical
+scope, and `limit` uses the enclosing scope even when the edit binds a row.
 
 In `set field = expr` and `insert T { field = expr }`, each field label
 names a data field of the destination table. For a proc parameter
 `active: bool`, `update Person set active = active;` sets the field on
 every row to the parameter value. To delete rows by their stored value,
-write `delete Person as p where p.active;`. With the same parameter,
+write `delete p in Person where p.active;`. With the same parameter,
 `delete Person where active;` deletes all rows when the parameter is true
 and none when it is false.
 
@@ -90,7 +90,7 @@ For a table `Stats` with a `count: u64` field and a sequence parameter
 `xs`, both `insert Stats { count = count(xs) };` and
 `update Stats set count = count(xs);` write the sequence length to that
 field. Reading its stored value in an update requires a row binding, as in
-`update Stats as s set count = s.count + 1;`.
+`update s in Stats set count = s.count + 1;`.
 
 The entire program is checked, including unused declarations, unreachable
 branches and operands skipped at runtime. An unused binding is valid.
@@ -1024,9 +1024,11 @@ To remove rows identified by a sequence `ids: seq<ref<Person>>`, use
 selected once, even if its reference appears multiple times in `ids`. A
 taken identity is stale after the edit.
 
-Update, delete and take accept filters, ordering and limits. The three
-cardinality qualifiers count selected rows, including those whose assigned
-values happen to be unchanged. They use the same cardinality checks as
+Update, delete and take accept filters, ordering and limits. For `update`
+and `delete`, a cardinality qualifier follows the verb, as in
+`delete just_one p in Person`. The three cardinality qualifiers count
+selected rows, including those whose assigned values happen to be
+unchanged. They use the same cardinality checks as
 selection, before assignments are evaluated or rows are removed. Update
 and delete are resultless statements. The result shape of `take` follows
 the selector table with the table row type as `T`. A sequence result
@@ -1123,7 +1125,7 @@ query path_of(id: i64) -> optional<text> {
 }
 
 proc rename(id: i64, new_path: text) {
-  update just_one File as file
+  update just_one file in File
     where file.id == id
     set path = new_path;
 }

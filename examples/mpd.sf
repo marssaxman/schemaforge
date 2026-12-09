@@ -44,7 +44,7 @@ proc move_entry(id: ref<Entry>, dst: u64) {
   let destination = require (
     from entry in Entry where entry.position == dst select maybe_one entry.position
   );
-  update Entry as entry
+  update entry in Entry
     set position =
       if entry.position == src then destination
       else if src < entry.position and entry.position <= destination
@@ -57,11 +57,11 @@ proc move_entry(id: ref<Entry>, dst: u64) {
 proc delete_entry(id: ref<Entry>) {
   let old_position = require position_of(id);
   let old_rank = require playback_rank_of(id);
-  delete Entry as entry where entry.id == id;
-  update Entry as entry
+  delete entry in Entry where entry.id == id;
+  update entry in Entry
     where entry.position > old_position
     set position = entry.position - 1;
-  update Entry as entry
+  update entry in Entry
     where entry.playback_rank > old_rank
     set playback_rank = entry.playback_rank - 1;
 }
@@ -82,7 +82,7 @@ proc set_playback(ranks: seq<RankAssignment>) {
     select assignment.rank;
   assert not (exists out_of_bounds);
 
-  update Entry as entry
+  update entry in Entry
     set playback_rank = require (
       from assignment in ranks
       where assignment.entry == entry.id

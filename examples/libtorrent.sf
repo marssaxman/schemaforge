@@ -30,11 +30,11 @@ proc report_all(peer: i64) {
 }
 
 proc withdraw_piece(peer: i64, piece: i64) {
-  delete Has as entry where entry.peer == peer and entry.piece == piece;
+  delete entry in Has where entry.peer == peer and entry.piece == piece;
 }
 
 proc peer_leaves(peer: i64) {
-  delete Has as entry where entry.peer == peer;
+  delete entry in Has where entry.peer == peer;
 }
 
 query availability() -> seq<u64> {

@@ -70,7 +70,7 @@ proc record_change(id: ref<Path>, incoming: ChangeKind, contents: optional<Conte
              else if (require previous).kind == ChangeKind.Create then ChangeKind.Create
              else ChangeKind.Modify;
 
-  delete Pending as change where change.file == id;
+  delete change in Pending where change.file == id;
   insert Pending { file = id, kind = kind, ticket = ticket, contents = contents };
 }
 
@@ -83,7 +83,7 @@ proc put(path: text, hash: u64, contents: Contents) -> bool {
     return false;
   }
   let incoming = if id.state == FileState.Deleted then ChangeKind.Create else ChangeKind.Modify;
-  update just_one Path as file
+  update just_one file in Path
     where file.id == id
     set state = FileState.Existing, hash = some(hash);
   record_change(id, incoming, some(contents));
@@ -99,7 +99,7 @@ proc remove(path: text) -> bool {
   if id.state != FileState.Existing {
     return false;
   }
-  update just_one Path as file
+  update just_one file in Path
     where file.id == id
     set state = FileState.Deleted, hash = none;
   record_change(id, ChangeKind.Delete, none);

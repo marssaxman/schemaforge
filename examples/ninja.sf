@@ -65,7 +65,7 @@ query job_succeeded(id: i64) -> optional<bool> {
 proc admit(pool: i64) {
   let depth = require pool_depth(pool);
   if depth == 0 {
-    update Job as job
+    update job in Job
     where job.pool == pool and job.phase == JobPhase.Waiting
     set phase = JobPhase.Ready;
     return;
@@ -78,7 +78,7 @@ proc admit(pool: i64) {
     select job.id
   );
   if used < depth {
-    update Job as job
+    update job in Job
     where job.pool == pool and job.phase == JobPhase.Waiting
     order by job.priority desc, job.id asc
     limit (depth - used)
@@ -90,7 +90,7 @@ proc find_work() -> optional<i64> {
   let next_id = next_ready();
   if exists next_id {
     let id = require next_id;
-    update just_one Job as job
+    update just_one job in Job
     where job.id == id
     set phase = JobPhase.Running;
   }
@@ -99,7 +99,7 @@ proc find_work() -> optional<i64> {
 
 proc finish_job(id: i64, succeeded: bool) {
   let pool = require job_pool(id);
-  update just_one Job as job
+  update just_one job in Job
   where job.id == id and job.phase == JobPhase.Running
   set phase = JobPhase.Finished, succeeded = succeeded;
   admit(pool);

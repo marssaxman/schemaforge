@@ -36,7 +36,7 @@ proc apply(edits: seq<SelectionEdit>) {
     from edit in edits
     where not edit.selecting
     select edit.asset;
-  delete Selected as selected where selected.asset in cleared_assets;
+  delete selected in Selected where selected.asset in cleared_assets;
 
   // Only selects after the last deselect for their asset can survive.
   let survivors =

@@ -60,7 +60,7 @@ query reclaimable(id: ref<Entry>) -> optional<ref<Entry>> {
 proc install(key: text, payload: Payload) -> InstallResult {
   let previous = current_entry(key);
   let fresh = insert Entry { payload = payload };
-  delete Current as binding where binding.key == key;
+  delete binding in Current where binding.key == key;
   insert Current { key = key, entry = fresh };
   let pin = insert Pin { entry = fresh };
 
@@ -90,7 +90,7 @@ proc erase(key: text) -> optional<Entry> {
     return none;
   }
   let id = require current;
-  delete just_one Current as binding where binding.key == key;
+  delete just_one binding in Current where binding.key == key;
   return from entry in Entry
     where entry.id == id and (exists reclaimable(id))
     take maybe_one entry;
@@ -98,7 +98,7 @@ proc erase(key: text) -> optional<Entry> {
 
 proc release(pin: ref<Pin>) -> optional<Entry> {
   let id = require pinned_entry(pin);
-  delete just_one Pin as binding where binding.id == pin;
+  delete just_one binding in Pin where binding.id == pin;
   return from entry in Entry
     where entry.id == id and (exists reclaimable(id))
     take maybe_one entry;

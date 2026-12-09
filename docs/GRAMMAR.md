@@ -30,7 +30,7 @@ proc swap(a: i64, b: i64) {
   let p = require square_of(a);
   let q = require square_of(b);
 
-  update Occupant as o
+  update o in Occupant
     where o.monster == a or o.monster == b
     set square = if o.monster == a then q else p;
 }
@@ -109,17 +109,15 @@ statement      = "let", identifier, [ ":", type ], "=", expr, ";"
 proc_call_stmt = identifier, arguments, ";" ;
 insert_stmt    = ( insert_expr
                  | "insert", identifier, from_pipeline, "values", record ), ";" ;
-update_stmt    = "update", [ cardinality ], identifier, [ "as", identifier ],
-                 [ "where", expr ], [ order_clause ], [ "limit", expr ],
+update_stmt    = "update", [ cardinality ], edit_target, selection_clauses,
                  "set", assignment,
                  { ",", assignment }, ";" ;
 assignment     = identifier, "=", expr ;
-delete_stmt    = "delete", [ cardinality ], identifier, [ "as", identifier ],
-                 [ "where", expr ], [ order_clause ],
-                 [ "limit", expr ], ";" ;
+delete_stmt    = "delete", [ cardinality ], edit_target, selection_clauses, ";" ;
+edit_target    = identifier, [ "in", identifier ] ;
 
-from_pipeline  = "from", identifier, "in", postfix_expr,
-                 [ "where", expr ], [ order_clause ], [ "limit", expr ] ;
+from_pipeline  = "from", identifier, "in", postfix_expr, selection_clauses ;
+selection_clauses = [ "where", expr ], [ order_clause ], [ "limit", expr ] ;
 select_expr    = from_pipeline, "select", [ cardinality | "first" | "last" ], expr ;
 take_expr      = from_pipeline, "take", [ cardinality ], identifier ;
 bulk_insert_expr = from_pipeline, "insert", identifier, record ;
@@ -139,11 +137,13 @@ support equality and inequality. A field may be listed more than once in
 one clause. See the [uniqueness rules](LANGUAGE_SPEC.md#table-field-storage)
 for equivalent declarations.
 
-The `identifier` before `=` in a `set` assignment names a destination
-data field, just as a field label does in an insert. An `update` or
-`delete` can omit `as` when its expressions need no binding for the
-current row. For example, this field label and built-in call share the same
-spelling. See [names and scope](LANGUAGE_SPEC.md#names-and-scope).
+In `update` and `delete`, `p in Person` binds the current row to `p`.
+A bare table name names the target when the edit needs no row binding.
+An optional cardinality qualifier comes immediately after the verb, as
+in `update just_one p in Person`. The `identifier` before `=` in a `set`
+assignment names a destination data field, just as a field label does in
+an insert. In the following example, the field label and built-in call
+share the same spelling. See [names and scope](LANGUAGE_SPEC.md#names-and-scope).
 
 ```text
 dialect 1;
@@ -159,9 +159,10 @@ proc refresh_sizes(xs: seq<i64>) {
 }
 ```
 
-A `from_pipeline` introduces one source followed by optional `where`,
-`order by` and `limit` clauses in that order. The bulk insert statement
-starts with `insert`, followed by the destination, the pipeline and
+A `from_pipeline` introduces one source. It shares the optional `where`,
+`order by` and `limit` clauses with `update` and `delete`, in that order.
+The bulk insert statement starts with `insert`, followed by the destination,
+the pipeline and
 `values`. The bulk insert expression starts with the pipeline and ends
 with `insert` and its operands, as `select` and `take` expressions do.
 See [pipeline evaluation](LANGUAGE_SPEC.md#pipeline-evaluation) for the
