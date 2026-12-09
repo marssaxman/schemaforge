@@ -286,7 +286,8 @@ A record initializer resolves each field expression and retains the
 field names for adaptation to a concrete record type. At adaptation,
 check that every field appears exactly once, including optional fields,
 and check each resolved field expression against its declared type.
-Field order is immaterial. A record initializer has no default type.
+Fields match by name. Their values are evaluated in written order. A record
+initializer has no default type.
 
 A named record constructor takes one argument of its immediately defining
 type. A field initializer supplies that argument in `Point({ x = 2, y = 3 })`.
@@ -763,10 +764,11 @@ when it preserves the permitted results, failures and edits.
 
 Within a stage, occurrences may be evaluated in any order, even when the
 stream has an established order. This applies to filters, sort keys,
-projections and edit inputs. If more than one occurrence would fail, any
-failure encountered in a permitted evaluation order may be reported. The
-stream's specified result order and the rules for completing each stage
-still apply.
+projections and edit inputs. Operands within each expression still follow
+the ordinary source-order rules. If more than one occurrence would fail,
+any failure encountered in a permitted evaluation order may be reported.
+The stream's specified result order and the rules for completing each
+stage still apply.
 
 For a sequence parameter `xs: seq<i64>` containing `[2, 0]`:
 
@@ -909,10 +911,29 @@ the entire top-level call, including those edits. A read-only query may
 supply either condition. Using `where try_reserve(id)` in a query is a
 static error.
 
-An expression's effects precede its result. Sibling evaluation order is
-unspecified except where an operator imposes order. `assert condition;`
-runs in every build. A false condition aborts the call. Failure while
-evaluating the condition reports that underlying check.
+Evaluate ordinary expression operands from left to right as written. Each
+operand finishes, including its effects, before the next one begins. This
+applies to call arguments, subscript receivers and indices, record field
+values and sequence elements. If an operand fails, evaluation stops and
+the failure propagates. `and` and `or` evaluate their right operand only
+when needed. An `if` expression evaluates its condition and then only the
+chosen branch. Generated code follows these rules regardless of the host
+language's evaluation order.
+
+For example, in a proc in the MPD schema, `[append("X"), append("Y")]`
+appends `X` first and returns the two new references in that order. Given
+`next_id: optional<ref<Entry>>`, consider the binding:
+
+```text
+let ids = [append("X"), require next_id, append("Y")];
+```
+
+If `next_id` is absent, `append("X")` runs first, `require` reports the
+absence, and `append("Y")` is skipped. The top-level call rolls back the
+append of `X`.
+
+`assert condition;` runs in every build. A false condition aborts the call.
+Failure while evaluating the condition reports that underlying check.
 
 In a proc declared `-> T`, every successful path must explicitly return
 a value. Each `return expr;` checks the expression against the declared
