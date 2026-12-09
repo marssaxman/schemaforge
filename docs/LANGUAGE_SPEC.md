@@ -94,9 +94,8 @@ field. Reading its stored value in an update requires a row binding, as in
 
 The entire program is checked, including unused declarations, unreachable
 branches and operands skipped at runtime. An unused binding is valid.
-Static checks include name resolution, types and literal evaluation.
-[Constant folding](#constant-folding) defines when a value failure in an
-expression becomes a warning.
+Static checks include name resolution, types, and
+[literal folding and reification](#literal-folding-and-reification).
 
 ## Types and values
 
@@ -238,12 +237,11 @@ and determine their results using local information.
 Integer, Boolean and text literals adapt to a compatible expected type,
 including a named type. Their defaults are `i64`, `bool` and `text`,
 respectively. A concrete integer operand provides the type for its literal
-counterpart. A literal that cannot fit
-that type fails the [literal value check](#constant-folding). Scalar
-operators on literals produce literal results before adaptation. For
-example, `let n: i8 = (127 + 1) - 1;` succeeds. A scalar comparison of
-literal values yields a Boolean literal result.
-Optimization does not change a concrete expression's type.
+counterpart. A literal that cannot fit that type is a source error.
+[Literal folding](#literal-folding-and-reification) can compute a literal
+result before adaptation. For example, `let n: i8 = (127 + 1) - 1;`
+succeeds. A scalar comparison of literal values yields a Boolean literal
+result.
 
 Named integer, Boolean, text, enum, sequence, optional and reference types have one-argument constructors,
 as do specializations of opaque types.
@@ -382,48 +380,42 @@ For example, given `type Offset = i64;` and `type Slot = u8;`,
 applies to a literal source, so `cast<u8>(256)` fails if evaluated.
 Concrete integer values still require an explicit cast between distinct types.
 
-### Constant folding
+### Literal folding and reification
 
-Resolve every subexpression, including operands and branches that will
-be skipped. During type resolution, recursively evaluate scalar
+During depth-first resolution, **literal folding** evaluates scalar
 arithmetic, comparison and Boolean operators whose operands all have
-literal types. Treat the result as a literal for type adaptation. For
-example, `let n: u8 = (255 + 1) - 1;` adapts the result `255` to `u8`.
-Also evaluate `in` when the left operand and all elements of a sequence
-literal are literals after resolution, along with `exists none` and
-`none == none`.
+preliminary literal types. These operations produce literal results.
+Also fold `in` when the left operand and all elements of a sequence literal
+are literals after resolution, using the usual membership typing rules.
+Fold `exists none` and `none == none` to Boolean literals.
 
-Use a literal Boolean on the left of `and` or `or` to determine whether
-the right operand is skipped. Use a literal `if` condition to determine
-which branch is skipped. An `if` expression still takes its type from
-the ordinary branch typing rules. A binding has a concrete type even
-when its initializer is a literal. An explicit cast also produces a
-concrete type.
+**Reification** gives a resolved literal a concrete type. Use the local
+typing and adaptation rules to choose the type and check that the literal
+fits it, including any literal children. Folding and reification can
+interleave during resolution. For example, in `let n: u8 = (255 + 1) - 1;`,
+the arithmetic folds in the preliminary integer type and the result `255`
+fits `u8`. In `let n: u8 = 255 + 1;`, the folded result `256` fails
+reification to `u8`.
 
-A value failure found by mandatory literal evaluation or adaptation is a
-compile-time error unless an enclosing expression is known to skip it.
-If a literal Boolean establishes that `and`, `or` or an `if` expression
-skips the containing operand or branch, report the failure as a warning
-and continue compiling. This applies through any number of enclosing
-expressions. Name resolution and type errors, such as an unknown name
-or incompatible operand types, remain errors in all branches.
+Resolve every subexpression, including both operands of `and` and `or`,
+both branches of `if`, and initializers in unreachable code. Every
+required literal fold and reification must succeed. A failure is a source
+error even in a subtree that runtime evaluation always skips. An `if`
+expression resolves both branches to a common concrete type regardless
+of the condition's value.
 
-For example, `1 % 0 == 0` is a compile-time error, and
-`false and (1 % 0 == 0)` produces a warning and evaluates to `false`.
-`if true then cast<u8>(0) else 256` produces a warning when the literal
-`256` cannot adapt to `u8`, and evaluates to `0` of type `u8`.
-Outside a skipped branch, `let n: u8 = 255 + 1;` fails when the literal
-result adapts to `u8`. A failed literal check in a skipped branch need
-not produce a value for that branch.
+| Expression | Source error |
+| --- | --- |
+| `false and (1 / 0 == 0)` | Literal division by zero in the right operand. |
+| `if true then 7 else 1 / 0` | Literal division by zero in the `else` branch. |
+| `if true then cast<u8>(0) else 256` | The literal `256` cannot be reified as `u8`. |
+| `if true then none else some(1 / 0)` | Literal division by zero in the optional payload. |
 
-A failed literal evaluation retains the type information determined by
-its operands, even though it has no value. Use that information to resolve
-and check the containing expression. For example,
-`if true then none else some(1 / 0)` has type `optional<i64>` and warns
-about division by zero. In `if true then 0 else ((1 / 0) + true)`, the
-division produces a warning, and adding an integer to a Boolean remains
-a type error. Literal type information can still adapt or default under
-the ordinary rules.
+An operation with concrete operands follows the rules for those types.
+A binding has a concrete type even when its initializer is a literal.
+An explicit cast produces a concrete type. Integer casts, subscripts and
+limits can consume the evaluated value of an integer literal directly,
+as described in their respective rules.
 
 Checked operations on concrete types run their value checks when
 evaluated. For example, `cast<u8>(255) + 1` overflows at runtime, and
@@ -434,9 +426,23 @@ likewise checks its bounds when it runs. For example, with
 `type Batch = { items: seq<i64> };`, `Batch({ items = [10, 20] }).items[5]`
 fails at runtime if evaluated.
 
-After type resolution, constant folding is an optional optimization. It
-preserves source acceptance, static diagnostics, expression types and
-observable failures.
+Runtime short-circuiting still applies to concrete operations. For
+example, `false and (cast<i64>(1) / 0 == 0)` evaluates to `false` because
+the concrete division is skipped. The following conditional also succeeds:
+
+```text
+let denominator = 0;
+let value = if denominator == 0 then 9 else 1 / denominator;
+```
+
+### Constant folding
+
+After type resolution, **constant folding** is an optional optimization
+of concretely typed expressions. Known values retain their concrete types
+during optimization. Constant folding preserves source acceptance, static
+diagnostics, expression types, effects, short-circuiting and observable
+failures. A known failure in a concrete operation retains its runtime
+semantics.
 
 ### Presence, sequences and control flow
 

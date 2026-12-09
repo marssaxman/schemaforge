@@ -62,8 +62,10 @@ constraint on squares is checked after both assignments.
   lexical validity. `borrow`, `value` and `object` are ordinary identifiers.
 - An integer token consists of decimal digits with optional single
   underscores between digits. After removing underscores, only `0` may
-  start with zero. The minus sign is a separate operator. The expected
-  type determines whether a literal fits. See [built-in integers](LANGUAGE_SPEC.md#built-in-integers).
+  start with zero. The minus sign is a separate operator. See
+  [built-in integers](LANGUAGE_SPEC.md#built-in-integers) for literal bounds
+  and [literal folding and reification](LANGUAGE_SPEC.md#literal-folding-and-reification)
+  for compile-time checks.
 - Strings use double quotes and cannot span lines. Recognized escapes are
   `\\`, `\"`, `\n`, `\r`, `\t` and `\0`. A digit from 0 to 7 immediately
   following `\0` is a lexical error.
