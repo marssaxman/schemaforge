@@ -52,6 +52,26 @@ A type annotation checks the resolved initializer, adapting literals as
 needed. A row binding qualifies field reads, as in `file.path`. See
 [Pipeline sources and aliases](#pipeline-sources-and-aliases) for its scope.
 
+Procedure blocks resolve statements in source order. Parameters are visible
+throughout the procedure body. Each `if` branch has its own scope, enclosing
+the bindings visible at the `if` statement. Branch bindings do not escape
+their block, so sibling branches may reuse a name. A `let` cannot reuse a
+visible binding in its own or an enclosing scope. A later `let` is not yet
+visible when an earlier statement or nested block is resolved.
+
+For example, the two branch bindings below are valid, as is the later
+outer binding. Moving the outer `let n = 3;` before the `if` makes the
+branch declarations invalid because `n` would already be visible.
+
+```text
+if flag {
+  let n = 1;
+} else {
+  let n = 2;
+}
+let n = 3;
+```
+
 In `update` and `delete`, `as p` binds the current row so expressions
 can read its fields as `p.field`. Omitting the alias leaves the current row
 unbound. Bare names in expressions follow ordinary lexical scope. For example,
@@ -107,6 +127,17 @@ distinct. Operations on two values of the same named scalar type follow
 the underlying scalar rules. An operation returning the underlying scalar
 retains the named type. Comparisons of concrete values produce `bool`.
 Concrete values of distinct types require explicit conversion.
+
+For scalar operators, a compatible literal operand adapts to the other
+operand's concrete type, including a named type. Concrete operands must
+have the same type. Unary and binary operations that produce a value of
+the operand's scalar type retain that type; comparisons produce `bool`.
+For example, given `type Enabled = bool; type Path = text;` and
+`type Offset = i64;`, with `flag: Enabled`, `path: Path` and
+`offset: Offset`, both `flag and false` and `not flag` have type `Enabled`.
+`path < "z"` has type `bool`, and `-offset` has type `Offset`, subject to
+the underlying integer range check. A Boolean-derived value can be used
+as a condition regardless of its name.
 
 For an operation on a composite or reference, follow the operand's type
 definitions to find its shape and apply the rules for that shape. This
@@ -175,6 +206,19 @@ or performing a supported numeric cast. For example, `let x: u8 = 255;`
 is valid and `let x: u8 = 256;` is a compile-time error. An unconstrained
 integer literal local still defaults to `i64`; sequence counts have type
 `u64`.
+
+The decimal digits of an integer literal must fit in `u64`. During literal
+evaluation, integer values have a sign and a magnitude that fits in `u64`.
+Unary minus is a separate operation and produces a signed value before type
+resolution. Each literal arithmetic operation must produce a magnitude
+that fits in `u64`; an out-of-range intermediate result fails the literal
+value check even if a later operation would bring it back into range. This
+representation is used by the compiler during literal evaluation. The
+result must fit its concrete destination type when adapted.
+
+For example, `-18446744073709551615` is representable during literal
+evaluation, although it does not fit any built-in integer type. The
+expression `(18446744073709551615 + 1) - 1` fails at the addition.
 
 ### Literals, construction and conversions
 
@@ -321,6 +365,11 @@ mathematical value of `x`. The destination's underlying integer range
 determines whether the value fits. Widening, narrowing and signedness
 changes all use this rule.
 
+An integer literal operand supplies its evaluated value directly to the
+cast, without first defaulting to `i64`. Thus
+`cast<u64>(9223372036854775808)` succeeds when evaluated. The destination
+range check runs when the cast runs, including for a literal operand.
+
 For example, given `type Offset = i64;` and `type Slot = u8;`,
 `cast<Slot>(offset)` converts an `Offset` parameter with value 255 to a
 `Slot` with value 255. Values −1 and 256 fail at runtime. The same check
@@ -361,6 +410,15 @@ Outside a skipped branch, `let n: u8 = 255 + 1;` fails when the literal
 result adapts to `u8`. A failed literal check in a skipped branch need
 not produce a value for that branch.
 
+A failed literal evaluation retains the type information determined by
+its operands, even though it has no value. Use that information to resolve
+and check the containing expression. For example,
+`if true then none else some(1 / 0)` has type `optional<i64>` and warns
+about division by zero. In `if true then 0 else ((1 / 0) + true)`, the
+division produces a warning, and adding an integer to a Boolean remains
+a type error. Literal type information can still adapt or default under
+the ordinary rules.
+
 Checked operations on concrete types run their value checks when
 evaluated. For example, `cast<u8>(255) + 1` overflows at runtime, and
 with `n: i64`, `n / (2 - 2)` evaluates the literal divisor to zero during
@@ -385,6 +443,11 @@ subscript returns an element with its declared type. It is zero-based and
 checked against both bounds. Index expressions accept
 integer literals and built-in integer types. Cast a distinct named integer
 to a built-in integer type before subscripting.
+
+An integer literal index supplies its evaluated value directly, without
+first defaulting to `i64`. For example, `xs[9223372036854775808]` is
+checked against the sequence bounds at runtime. A negative literal index
+also fails the runtime bounds check.
 
 Given `type Scores = seq<i64>;` and `scores: Scores`, `count(scores)` has
 type `u64`, `scores[0]` has type `i64`, `1 in scores` has type `bool`, and
@@ -476,6 +539,11 @@ store. This check follows references through records, optionals,
 sequences and row data fields, including named specializations. It skips
 opaque internals and the origin identity carried by a whole row. That
 identity still belongs to its source store and can resolve only there.
+An extracted origin reference retains its source store. It compares
+unequal to references from other stores, is not live in the receiving
+store, and navigation there fails with a missing-target diagnostic. It
+can be passed to nested DSL calls or returned to the host. Storing it in
+the receiving store fails the stored-reference integrity check.
 
 For example, suppose `Person` has a generated identity and a single data
 field `name: text`. The host can pass a `Person` row from store A to a
@@ -587,6 +655,23 @@ A query evaluates when reached. It sees the current private state of an
 enclosing proc. The resulting value reflects that evaluation across later
 edits.
 
+Every `select` is read-only in every context. Its source expression,
+`where` predicate, `order by` keys, `limit` count and projection are
+immutable, including those of nested selects. A proc can evaluate a
+mutating expression first and pass its result to a select through a binding.
+For example, if `make_rows()` returns `seq<i64>` and `next_limit()` returns
+`u64`, and both are procs, the following is valid:
+
+```text
+let rows = make_rows();
+let max_rows = next_limit();
+let selected = from n in rows order by n limit max_rows select n;
+```
+
+Using `make_rows()` as the source, `next_limit()` as an ordering key or
+`next_limit()` as the limit in that select is a static error. This applies
+even when the select occurs in a mutable proc context.
+
 A named query declares its return type with `-> T`. Its body is a
 `select` expression. For every `select`, resolve the projection locally,
 then determine the complete result type from the
@@ -665,6 +750,13 @@ or consumer cannot suppress it. Short-circuiting within a predicate still
 applies. An implementation may fuse stages or avoid materializing rows
 when it preserves the permitted results, failures and edits.
 
+Within a stage, occurrences may be evaluated in any order, even when the
+stream has an established order. This applies to filters, sort keys,
+projections and edit inputs. If more than one occurrence would fail, any
+failure encountered in a permitted evaluation order may be reported. The
+stream's specified result order and the rules for completing each stage
+still apply.
+
 For a sequence parameter `xs: seq<i64>` containing `[2, 0]`:
 
 | Expression | Outcome |
@@ -703,6 +795,11 @@ insufficient, even for an optional whose element type supports ordering.
 is evaluated once in query state. Integer literals and built-in integer
 types are valid counts. Named integers require a cast. Zero selects no rows.
 A count larger than the remaining stream selects all of it. A negative count fails.
+An integer literal count supplies its evaluated value directly, without
+first defaulting to `i64`. For example, `limit 9223372036854775808` takes
+all remaining occurrences if there are fewer than that count. Literal
+digits larger than `18446744073709551615` fail the literal value check
+before a cast, subscript or limit can use them.
 Without an explicit order an unordered table limit can select different
 subsets. A sequence limit preserves its prefix.
 
@@ -758,7 +855,7 @@ even for branches and operands that runtime evaluation may skip.
 
 | Context | Rules for effects |
 | --- | --- |
-| Query body and named query arguments | Immutable, including a query invoked inside a proc |
+| All select clauses and named query arguments | Immutable, including inline and nested selects and queries invoked inside a proc |
 | Edit inputs, including selection clauses, insert operands and update assignments | Immutable. Compute inputs against the edit's starting state. |
 | Proc initializers, returns, proc call arguments, statement `if` conditions and `assert` conditions | May use a value-producing insert, a take, or a call to a value-returning proc. |
 | Proc call as a statement | May call any proc. On success, the caller discards any returned value and continues with the callee’s edits visible. Failure propagates and rolls back the top-level call. |
@@ -823,6 +920,14 @@ follows the host runtime's behavior.
 A single-row insert can stand alone as a statement for any table. In
 expression position it requires an identity-bearing table and yields
 `ref<T>`.
+
+The field-initializer form requires braces immediately after the table
+name. Parentheses make the operand an ordinary expression, which must
+yield a whole row of the destination table or a sequence of such rows.
+For `table Label { name: text }`, `insert Label { name = "blue" };` is
+valid, while `insert Label ({ name = "blue" });` is a static error.
+Parentheses can group an existing `Label` row expression, as in
+`insert Label (row);`.
 
 A bulk insert statement starts with `insert` and may target any table.
 For `names: seq<text>` and `table Label { name: text }`, this statement

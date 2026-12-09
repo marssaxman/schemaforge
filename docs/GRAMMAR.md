@@ -49,8 +49,8 @@ constraint on squares is checked after both assignments.
   a non-ASCII space between tokens is a source error. For example,
   `dialect 1;\r\nschema demo;` is valid with the indicated CRLF line ending.
 - A `//` comment runs to the next LF or CRLF, or to the end of the file.
-  Strings and comments may contain Unicode text. Statements end with `;`
-  and blocks end with `}`.
+  Strings and comments may contain Unicode text. An `if` statement ends
+  with its closing block; other statements end with `;`. Blocks end with `}`.
 - At each token boundary, use the longest matching token. Adjacent `>=`
   is one comparison token, including where the grammar expects a closing
   type delimiter. `let x: optional<i64>=none;` is a syntax error. Write
@@ -263,8 +263,9 @@ define how `maybe_one` and `just_one` handle multiple matches.
 ## Reinserting a row
 
 Braces after the destination in `insert T { … }` supply the new row’s
-fields. The operand of `insert_expr` can also be an existing row of type
-`T` or a sequence of those rows. An ordinary record supplies data
+fields. This special form requires the braces immediately after the table
+name. A parenthesized operand is an ordinary expression and must yield an
+existing row of type `T` or a sequence of those rows. An ordinary record supplies data
 through explicit field initializers as described under
 [Insert](LANGUAGE_SPEC.md#procedures-and-edits). A table name in a
 constructor call such as `Label({ name = "blue" })` parses as a call and
