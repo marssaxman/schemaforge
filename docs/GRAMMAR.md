@@ -213,6 +213,8 @@ production parses the source after `in` as a postfix expression. The
 [source rules](LANGUAGE_SPEC.md#pipeline-sources-and-aliases) admit a bare
 table name or a sequence-valued expression. A nested query used as the
 source needs parentheses. Use `(require x) + 1` to extract before adding.
+Use `(require owner).name` to extract an optional reference before
+[reading a target field](LANGUAGE_SPEC.md#table-field-storage).
 
 Both forms of `if` take an `expr` as their condition. In the expression
 form, `then` marks the end of the condition. For example,

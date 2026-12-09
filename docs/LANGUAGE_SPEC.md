@@ -220,6 +220,11 @@ For example, `-18446744073709551615` is representable during literal
 evaluation, although it does not fit any built-in integer type. The
 expression `(18446744073709551615 + 1) - 1` fails at the addition.
 
+Sequence subscripts and `limit` counts accept built-in integers and any
+named type whose definitions lead to a built-in integer type. Both
+operations use the operand's mathematical value, including its sign.
+Ordinary nominal typing still applies to assignments and comparisons.
+
 ### Literals, construction and conversions
 
 Resolve expressions depth-first. A literal can resolve to a form that
@@ -439,10 +444,13 @@ according to the operand's shape, and returns `bool`. On an optional
 reference it tests presence, even if the reference is stale. `require`
 extracts an optional's element with its declared type and fails on absence.
 `count(xs)` returns the number of occurrences as a checked `u64`. A
-subscript returns an element with its declared type. It is zero-based and
-checked against both bounds. Index expressions accept
-integer literals and built-in integer types. Cast a distinct named integer
-to a built-in integer type before subscripting.
+subscript returns an element with its declared type. Its index must be an
+integer literal or have a [built-in or named integer type](#built-in-integers).
+The index is zero-based and checked against both bounds at runtime.
+
+Given `type Offset = i64; type Position = Offset;`, `xs[pos]` accepts
+`pos: Position` directly. A negative position or one at or beyond the
+sequence length fails when the subscript runs.
 
 An integer literal index supplies its evaluated value directly, without
 first defaulting to `i64`. For example, `xs[9223372036854775808]` is
@@ -596,12 +604,14 @@ returns the field's declared type. Given `type Owner = ref<Person>;`
 and `owner: Owner`, `exists owner` tests liveness and `owner.name` reads
 the live row's name. Navigation fails if the target is missing.
 
-An optional with a reference element also supports direct navigation.
-Given `type MaybeOwner = optional<Owner>;` and `m: MaybeOwner`, `m.name`
-and `(require m).name` both yield the declared type of `Person.name`.
-Either form fails on absence or a missing target. The explicit `require`
-produces an `Owner` before the lookup. An optional record, row, sequence
-or nested optional requires `require` to access its contents.
+An optional payload must be extracted before accessing its fields. This
+applies to named optionals and to optionals that hold references. Given
+`type MaybeOwner = optional<Owner>;` and `m: MaybeOwner`, `m.name` is a
+static type error. Write `(require m).name` to extract an `Owner` and
+read `Person.name`. If `m` is absent, `require` fails with an absent-optional
+diagnostic. If `m` holds a stale reference, extraction succeeds and field
+access fails with a missing-target diagnostic. `exists m` tests presence
+and is true in the stale-reference case.
 
 Removal clears surviving optional references to the removed rows in the
 same edit. A surviving required reference that would become dangling fails
@@ -792,9 +802,15 @@ including named versions of those types. Equality support alone is
 insufficient, even for an optional whose element type supports ordering.
 
 `limit` counts rows before the final selector or projection. Its expression
-is evaluated once in query state. Integer literals and built-in integer
-types are valid counts. Named integers require a cast. Zero selects no rows.
-A count larger than the remaining stream selects all of it. A negative count fails.
+is evaluated once in query state. The count must be an integer literal or
+have a [built-in or named integer type](#built-in-integers). Zero selects no rows.
+A count larger than the remaining stream selects all of it. A negative
+count fails when the pipeline reaches the limit.
+
+Given `type BatchSize = u64;` and `maximum: BatchSize`, the pipeline
+`from n in xs limit maximum select n` takes up to `maximum` occurrences.
+A named signed count also type-checks and fails at runtime if negative.
+
 An integer literal count supplies its evaluated value directly, without
 first defaulting to `i64`. For example, `limit 9223372036854775808` takes
 all remaining occurrences if there are fewer than that count. Literal
@@ -1062,7 +1078,7 @@ violates two unique keys may report either.
 | `maybe_one` or `just_one` | More than one selected occurrence |
 | `assert` | Condition evaluated to false |
 | Edit that violates a constraint | Affected uniqueness or stored-reference integrity check |
-| Reference navigation | Absent reference or missing target |
+| Reference navigation | Missing target |
 | Host argument containing a typed reference | Reference originates in a different store |
 
 Allocation, stack exhaustion and host resource cleanup failures follow the binding and
