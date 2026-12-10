@@ -36,5 +36,5 @@ target
 **/*.rs.bk
 
 # Local project plan and design notes
-/plan/
+/historical-plan/
 /.tickets/
