@@ -63,15 +63,15 @@ fn declaration(value: &Spanned<Declaration>) -> KdlNode {
     )
 }
 
-fn id(tag: &str, value: u32) -> KdlNode {
+pub(in crate::ir) fn id(tag: &str, value: u32) -> KdlNode {
     atom(tag, i64::from(value))
 }
 
-fn name(value: &Name) -> KdlNode {
+pub(in crate::ir) fn name(value: &Name) -> KdlNode {
     with_span(atom("name", value.value.as_str()), value.span.as_ref())
 }
 
-fn type_node(ty: &Type) -> KdlNode {
+pub(in crate::ir) fn type_node(ty: &Type) -> KdlNode {
     match ty {
         Type::Scalar(scalar) => atom("scalar", scalar.name()),
         Type::Named(record) => id("named", record.0),
@@ -85,11 +85,11 @@ fn declared_type(value: &Spanned<Type>) -> KdlNode {
     with_span(type_node(&value.value), value.span.as_ref())
 }
 
-fn result_type(value: &Spanned<Type>) -> KdlNode {
+pub(in crate::ir) fn result_type(value: &Spanned<Type>) -> KdlNode {
     node("result", [declared_type(value)])
 }
 
-fn field(value: &Spanned<Field>) -> KdlNode {
+pub(in crate::ir) fn field(value: &Spanned<Field>) -> KdlNode {
     let field = &value.value;
     let tag = if field.identity { "identity" } else { "field" };
     with_span(
@@ -101,7 +101,7 @@ fn field(value: &Spanned<Field>) -> KdlNode {
     )
 }
 
-fn binding(value: &Spanned<Binding>) -> KdlNode {
+pub(in crate::ir) fn binding(value: &Spanned<Binding>) -> KdlNode {
     let binding = &value.value;
     with_span(
         with_children(
@@ -126,7 +126,7 @@ fn insert_children(insert: &Insert) -> impl Iterator<Item = KdlNode> + '_ {
     once(table(&insert.table)).chain(insert.fields.iter().map(assignment))
 }
 
-fn table(value: &Spanned<DeclId>) -> KdlNode {
+pub(in crate::ir) fn table(value: &Spanned<DeclId>) -> KdlNode {
     with_span(id("table", value.value.0), value.span.as_ref())
 }
 

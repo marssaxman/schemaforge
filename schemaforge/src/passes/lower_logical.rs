@@ -1,0 +1,137 @@
+//! Lower checked schema operations into logical values and streams.
+
+use crate::ir::ast::Spanned;
+use crate::ir::{logical as ir, schema};
+
+pub fn run(
+    input: &schema::SchemaIr,
+) -> Result<ir::LogicalIr, schema::Diagnostic> {
+    let output = ir::LogicalIr {
+        name: input.name.clone(),
+        span: input.span.clone(),
+        declarations: input.declarations.iter().map(declaration).collect(),
+    };
+    ir::verify(&output)?;
+    Ok(output)
+}
+
+fn declaration(
+    input: &Spanned<schema::Declaration>,
+) -> Spanned<ir::Declaration> {
+    let kind = match &input.value.kind {
+        schema::DeclKind::Record(fields) => {
+            ir::DeclKind::Record(fields.clone())
+        }
+        schema::DeclKind::Table(fields) => ir::DeclKind::Table(fields.clone()),
+        schema::DeclKind::Proc {
+            parameters,
+            result,
+            body,
+        } => ir::DeclKind::Proc {
+            parameters: parameters.clone(),
+            result: result.clone(),
+            body: with_span(body, body.value.iter().map(statement).collect()),
+        },
+        schema::DeclKind::Query {
+            parameters,
+            result,
+            body,
+        } => ir::DeclKind::Query {
+            parameters: parameters.clone(),
+            result: result.clone(),
+            body: value(body),
+        },
+    };
+    with_span(
+        input,
+        ir::Declaration {
+            id: input.value.id,
+            name: input.value.name.clone(),
+            kind,
+        },
+    )
+}
+
+fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
+    let statement = match &input.value {
+        schema::Statement::Insert(input) => {
+            ir::Statement::Insert(insert(input))
+        }
+        schema::Statement::Return(input) => {
+            ir::Statement::Return(input.as_ref().map(value))
+        }
+    };
+    with_span(input, statement)
+}
+
+fn value(input: &schema::Expr) -> ir::ValueOp {
+    let kind = match &input.value.kind {
+        schema::ExprKind::Local(id) => ir::ValueKind::Local(*id),
+        schema::ExprKind::Literal(literal) => {
+            ir::ValueKind::Literal(literal.clone())
+        }
+        schema::ExprKind::Field { base, field } => ir::ValueKind::ReadField {
+            base: Box::new(value(base)),
+            field: field.clone(),
+        },
+        schema::ExprKind::Construct { record, fields } => {
+            ir::ValueKind::Construct {
+                record: record.clone(),
+                fields: fields.iter().map(field_value).collect(),
+            }
+        }
+        schema::ExprKind::Select {
+            source,
+            projection,
+            terminal_span,
+        } => {
+            let scan = with_span(
+                source,
+                ir::Stream::Scan {
+                    table: source.value.table.clone(),
+                },
+            );
+            let project = Spanned {
+                value: ir::Stream::Project {
+                    input: Box::new(scan),
+                    binding: source.value.binding.clone(),
+                    value: value(projection),
+                },
+                span: terminal_span.clone(),
+            };
+            ir::ValueKind::Collect(Box::new(project))
+        }
+        schema::ExprKind::Insert(input) => ir::ValueKind::Insert(insert(input)),
+    };
+    with_span(
+        input,
+        ir::Value {
+            ty: input.value.ty.clone(),
+            kind,
+        },
+    )
+}
+
+fn insert(input: &schema::Insert) -> ir::Insert {
+    ir::Insert {
+        table: input.table.clone(),
+        fields: input.fields.iter().map(field_value).collect(),
+    }
+}
+
+fn field_value(input: &Spanned<schema::Assignment>) -> Spanned<ir::FieldValue> {
+    with_span(
+        input,
+        ir::FieldValue {
+            field: input.value.field.clone(),
+            value: value(&input.value.value),
+        },
+    )
+}
+
+fn with_span<T, U>(input: &Spanned<T>, value: U) -> Spanned<U> {
+    Spanned {
+        value,
+        span: input.span.clone(),
+    }
+}

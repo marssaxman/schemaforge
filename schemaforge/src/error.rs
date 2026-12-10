@@ -12,6 +12,8 @@ pub enum Error {
     Pass(String),
     #[error("schema error: {0}")]
     Schema(#[from] crate::ir::schema::Diagnostic),
+    #[error("logical IR error: {0}")]
+    Logical(crate::ir::schema::Diagnostic),
 }
 
 impl From<kdl::KdlError> for Error {

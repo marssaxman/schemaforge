@@ -28,7 +28,14 @@ fn resolve_schema(input: &str) -> Result<String, Error> {
     Ok(ir::schema::print_kdl(&schema))
 }
 
-static PASS_REGISTRY: [PassSpec; 2] = [
+fn lower_logical(input: &str) -> Result<String, Error> {
+    let schema = ir::schema::parse_kdl(input)?;
+    let logical =
+        passes::lower_logical::run(&schema).map_err(Error::Logical)?;
+    Ok(ir::logical::print_kdl(&logical))
+}
+
+static PASS_REGISTRY: [PassSpec; 3] = [
     PassSpec {
         name: "resolve",
         help: "Resolve the prototype AST",
@@ -38,5 +45,10 @@ static PASS_REGISTRY: [PassSpec; 2] = [
         name: "resolve-schema",
         help: "Resolve and validate the source AST into schema IR",
         run: resolve_schema,
+    },
+    PassSpec {
+        name: "lower-logical",
+        help: "Lower schema IR into backend-independent logical operations",
+        run: lower_logical,
     },
 ];

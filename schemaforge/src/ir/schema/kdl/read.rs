@@ -25,14 +25,14 @@ pub fn parse_kdl(source: &str) -> Result<SchemaIr, Error> {
     Ok(schema)
 }
 
-fn id(node: &mut Node) -> Result<u32, Error> {
+pub(in crate::ir) fn id(node: &mut Node) -> Result<u32, Error> {
     let value = node.argument(KdlValue::as_i64, "an integer ID")?;
     value
         .try_into()
         .map_err(|_| node.error("ID must fit in an unsigned 32-bit integer"))
 }
 
-fn reference<T>(
+pub(in crate::ir) fn reference<T>(
     raw: &KdlNode,
     tag: &str,
     wrap: impl FnOnce(u32) -> T,
@@ -42,7 +42,7 @@ fn reference<T>(
     node.finish(wrap(value))
 }
 
-fn name(raw: &KdlNode) -> Result<Name, Error> {
+pub(in crate::ir) fn name(raw: &KdlNode) -> Result<Name, Error> {
     let mut node = Node::named(raw, "name")?;
     let value = node.string()?.to_owned();
     node.finish(value)
@@ -86,7 +86,7 @@ fn read_type(node: &mut Node) -> Result<Type, Error> {
     })
 }
 
-fn plain_type(raw: &KdlNode) -> Result<Type, Error> {
+pub(in crate::ir) fn plain_type(raw: &KdlNode) -> Result<Type, Error> {
     let mut node = Node::new(raw)?;
     let ty = read_type(&mut node)?;
     node.plain(ty)
@@ -98,11 +98,13 @@ fn declared_type(raw: &KdlNode) -> Result<Spanned<Type>, Error> {
     node.finish(ty)
 }
 
-fn result_type(raw: &KdlNode) -> Result<Spanned<Type>, Error> {
+pub(in crate::ir) fn result_type(
+    raw: &KdlNode,
+) -> Result<Spanned<Type>, Error> {
     wrapper(raw, "result", declared_type)
 }
 
-fn field(raw: &KdlNode) -> Result<Spanned<Field>, Error> {
+pub(in crate::ir) fn field(raw: &KdlNode) -> Result<Spanned<Field>, Error> {
     let mut node = Node::new(raw)?;
     let identity = match node.tag {
         "field" => false,
@@ -120,7 +122,7 @@ fn field(raw: &KdlNode) -> Result<Spanned<Field>, Error> {
     })
 }
 
-fn binding(raw: &KdlNode) -> Result<Spanned<Binding>, Error> {
+pub(in crate::ir) fn binding(raw: &KdlNode) -> Result<Spanned<Binding>, Error> {
     let mut node = Node::named(raw, "binding")?;
     let id = LocalId(id(&mut node)?);
     let name = node.child(name)?;
@@ -128,7 +130,9 @@ fn binding(raw: &KdlNode) -> Result<Spanned<Binding>, Error> {
     node.finish(Binding { id, name, ty })
 }
 
-fn parameters(raw: &KdlNode) -> Result<Vec<Spanned<Binding>>, Error> {
+pub(in crate::ir) fn parameters(
+    raw: &KdlNode,
+) -> Result<Vec<Spanned<Binding>>, Error> {
     group(raw, "parameters", binding)
 }
 
@@ -155,7 +159,7 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
     node.finish(value)
 }
 
-fn table(raw: &KdlNode) -> Result<Spanned<DeclId>, Error> {
+pub(in crate::ir) fn table(raw: &KdlNode) -> Result<Spanned<DeclId>, Error> {
     reference(raw, "table", DeclId)
 }
 

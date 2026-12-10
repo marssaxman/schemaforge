@@ -1,0 +1,354 @@
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use crate::ir::ast::Spanned;
+use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
+use crate::ir::schema::{
+    Binding, Diagnostic, Field, Literal, LocalId, Scalar, Type,
+};
+
+use super::types::*;
+
+type Span = Option<Range<usize>>;
+
+/// Check IDs, types, and effects at the boundary to physical planning.
+pub fn verify(ir: &LogicalIr) -> Result<(), Diagnostic> {
+    let catalog = Catalog::new(ir.declarations.iter().map(|decl| {
+        let kind = match &decl.value.kind {
+            DeclKind::Record(fields) => DataKind::Record(fields),
+            DeclKind::Table(fields) => DataKind::Table(fields),
+            DeclKind::Proc { .. } | DeclKind::Query { .. } => {
+                DataKind::Operation
+            }
+        };
+        Entry {
+            id: decl.value.id,
+            name: &decl.value.name,
+            kind,
+        }
+    }))?;
+    let verifier = Verifier { catalog };
+    for decl in &ir.declarations {
+        verifier.declaration(decl)?;
+    }
+    Ok(())
+}
+
+struct Verifier<'a> {
+    catalog: Catalog<'a>,
+}
+
+#[derive(Default)]
+struct Scope<'a> {
+    visible: HashMap<LocalId, &'a Binding>,
+    used: HashSet<LocalId>,
+}
+
+#[derive(Clone, Copy)]
+enum Context {
+    ReadOnly,
+    Mutable,
+}
+
+impl Verifier<'_> {
+    fn declaration(
+        &self,
+        decl: &Spanned<Declaration>,
+    ) -> Result<(), Diagnostic> {
+        match &decl.value.kind {
+            DeclKind::Record(_) | DeclKind::Table(_) => Ok(()),
+            DeclKind::Proc {
+                parameters,
+                result,
+                body,
+            } => {
+                let mut scope = self.parameters(parameters)?;
+                if let Some(result) = result {
+                    self.catalog.valid_type(&result.value, &result.span)?;
+                }
+                let mut returns = false;
+                for stmt in &body.value {
+                    match &stmt.value {
+                        Statement::Insert(insert) => {
+                            self.insert(insert, &mut scope)?;
+                        }
+                        Statement::Return(value) => {
+                            returns = true;
+                            match (value, result) {
+                                (Some(value), Some(result)) => {
+                                    self.value(
+                                        value,
+                                        &mut scope,
+                                        Context::Mutable,
+                                    )?;
+                                    self.catalog
+                                        .expect_type(
+                                            &result.value,
+                                            &value.value.ty,
+                                            &value.span,
+                                        )
+                                        .map_err(|err| {
+                                            err.with_related(&result.span)
+                                        })?;
+                                }
+                                (None, None) => {}
+                                _ => return Err(Diagnostic::new(
+                                    "return does not match procedure result",
+                                    &stmt.span,
+                                )),
+                            }
+                        }
+                    }
+                }
+                if result.is_some() && !returns {
+                    return Err(Diagnostic::new(
+                        "missing procedure return",
+                        &body.span,
+                    ));
+                }
+                Ok(())
+            }
+            DeclKind::Query {
+                parameters,
+                result,
+                body,
+            } => {
+                let mut scope = self.parameters(parameters)?;
+                self.catalog.valid_type(&result.value, &result.span)?;
+                self.value(body, &mut scope, Context::ReadOnly)?;
+                self.catalog
+                    .expect_type(&result.value, &body.value.ty, &body.span)
+                    .map_err(|err| err.with_related(&result.span))
+            }
+        }
+    }
+
+    fn parameters<'a>(
+        &self,
+        parameters: &'a [Spanned<Binding>],
+    ) -> Result<Scope<'a>, Diagnostic> {
+        let mut scope = Scope::default();
+        for param in parameters {
+            self.catalog
+                .valid_type(&param.value.ty.value, &param.value.ty.span)?;
+            scope.bind(param)?;
+        }
+        Ok(scope)
+    }
+
+    fn value<'a>(
+        &self,
+        value: &'a ValueOp,
+        scope: &mut Scope<'a>,
+        context: Context,
+    ) -> Result<(), Diagnostic> {
+        let ty = &value.value.ty;
+        match &value.value.kind {
+            ValueKind::Local(id) => {
+                let binding = scope.visible.get(id).ok_or_else(|| {
+                    Diagnostic::new(
+                        format!(
+                            "local ID {} is outside its binding scope",
+                            id.0
+                        ),
+                        &value.span,
+                    )
+                })?;
+                self.catalog
+                    .expect_type(&binding.ty.value, ty, &value.span)
+                    .map_err(|err| err.with_related(&binding.ty.span))
+            }
+            ValueKind::ReadField { base, field } => {
+                self.value(base, scope, context)?;
+                let fields = match base.value.ty {
+                    Type::Named(id) => self.catalog.record(id, &base.span)?,
+                    Type::Row(id) => self.catalog.table(id, &base.span)?,
+                    _ => {
+                        return Err(Diagnostic::new(
+                            "field read requires a record or row",
+                            &base.span,
+                        ))
+                    }
+                };
+                let decl = find_field(fields, field)?;
+                self.catalog
+                    .expect_type(&decl.ty.value, ty, &value.span)
+                    .map_err(|err| err.with_related(&decl.ty.span))
+            }
+            ValueKind::Literal(literal) => {
+                let matches = match (literal, ty) {
+                    (Literal::Integer(value), Type::Scalar(scalar)) => scalar
+                        .max_unsigned_literal()
+                        .is_some_and(|max| *value <= max),
+                    (Literal::Bool(_), Type::Scalar(Scalar::Bool))
+                    | (Literal::Text(_), Type::Scalar(Scalar::Text)) => true,
+                    _ => false,
+                };
+                if !matches {
+                    return Err(Diagnostic::new(
+                        "literal does not fit its type",
+                        &value.span,
+                    ));
+                }
+                Ok(())
+            }
+            ValueKind::Construct { record, fields } => {
+                let members =
+                    self.catalog.record(record.value, &record.span)?;
+                self.initializers(
+                    members,
+                    fields,
+                    &record.span,
+                    scope,
+                    context,
+                )?;
+                self.catalog.expect_type(
+                    &Type::Named(record.value),
+                    ty,
+                    &value.span,
+                )
+            }
+            ValueKind::Collect(stream) => {
+                let element = self.stream(stream, scope)?;
+                self.catalog.expect_type(
+                    &Type::Seq(Box::new(element)),
+                    ty,
+                    &value.span,
+                )
+            }
+            ValueKind::Insert(insert) => {
+                if matches!(context, Context::ReadOnly) {
+                    return Err(Diagnostic::new(
+                        "insert requires a mutable context",
+                        &value.span,
+                    ));
+                }
+                self.insert(insert, scope)?;
+                let reference = Type::Ref(insert.table.value);
+                self.catalog.valid_type(&reference, &insert.table.span)?;
+                self.catalog.expect_type(&reference, ty, &value.span)
+            }
+        }
+    }
+
+    fn stream<'a>(
+        &self,
+        stream: &'a Spanned<Stream>,
+        scope: &mut Scope<'a>,
+    ) -> Result<Type, Diagnostic> {
+        match &stream.value {
+            Stream::Scan { table } => {
+                self.catalog.table(table.value, &table.span)?;
+                Ok(Type::Row(table.value))
+            }
+            Stream::Project {
+                input,
+                binding,
+                value,
+            } => {
+                let element = self.stream(input, scope)?;
+                if let Some(binding) = binding {
+                    self.catalog.expect_type(
+                        &element,
+                        &binding.value.ty.value,
+                        &binding.span,
+                    )?;
+                    scope.bind(binding)?;
+                }
+                self.value(value, scope, Context::ReadOnly)?;
+                if let Some(binding) = binding {
+                    scope.visible.remove(&binding.value.id);
+                }
+                Ok(value.value.ty.clone())
+            }
+        }
+    }
+
+    fn insert<'a>(
+        &self,
+        insert: &'a Insert,
+        scope: &mut Scope<'a>,
+    ) -> Result<(), Diagnostic> {
+        let fields =
+            self.catalog.table(insert.table.value, &insert.table.span)?;
+        self.initializers(
+            fields,
+            &insert.fields,
+            &insert.table.span,
+            scope,
+            Context::ReadOnly,
+        )
+    }
+
+    fn initializers<'a>(
+        &self,
+        fields: &[Spanned<Field>],
+        inputs: &'a [Spanned<FieldValue>],
+        span: &Span,
+        scope: &mut Scope<'a>,
+        context: Context,
+    ) -> Result<(), Diagnostic> {
+        let mut initialized = HashMap::new();
+        for input in inputs {
+            let field = &input.value.field;
+            let decl = find_field(fields, field)?;
+            if decl.identity {
+                return Err(Diagnostic::new(
+                    "cannot initialize a generated identity",
+                    &field.span,
+                )
+                .with_related(&decl.name.span));
+            }
+            if let Some(previous) = initialized.insert(field.value, &field.span)
+            {
+                return Err(Diagnostic::new(
+                    "duplicate field initializer",
+                    &field.span,
+                )
+                .with_related(previous));
+            }
+            let value = &input.value.value;
+            self.value(value, scope, context)?;
+            self.catalog
+                .expect_type(&decl.ty.value, &value.value.ty, &value.span)
+                .map_err(|err| err.with_related(&decl.ty.span))?;
+        }
+        if let Some(field) = fields.iter().find(|field| {
+            !field.value.identity && !initialized.contains_key(&field.value.id)
+        }) {
+            return Err(Diagnostic::new(
+                format!("missing initializer for {}", field.value.name.value),
+                span,
+            )
+            .with_related(&field.value.name.span));
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Scope<'a> {
+    fn bind(
+        &mut self,
+        binding: &'a Spanned<Binding>,
+    ) -> Result<(), Diagnostic> {
+        if !self.used.insert(binding.value.id) {
+            return Err(Diagnostic::new(
+                "duplicate local ID in operation",
+                &binding.span,
+            ));
+        }
+        if let Some(previous) = self
+            .visible
+            .values()
+            .find(|local| local.name.value == binding.value.name.value)
+        {
+            return Err(Diagnostic::new(
+                "duplicate binding name",
+                &binding.value.name.span,
+            )
+            .with_related(&previous.name.span));
+        }
+        self.visible.insert(binding.value.id, &binding.value);
+        Ok(())
+    }
+}

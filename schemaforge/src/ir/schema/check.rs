@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use crate::ir::ast::Spanned;
 
+use super::catalog::{find_field, Catalog, DataKind, Entry};
 use super::types::*;
 
 trait TypeSlot {
@@ -24,15 +25,16 @@ impl TypeSlot for Type {
 pub(crate) fn check_types(
     schema: &SchemaIr<()>,
 ) -> Result<SchemaIr, Diagnostic> {
-    Checker { schema }.run()
+    Checker::new(schema)?.run()
 }
 
 pub(super) fn verify_types(schema: &SchemaIr) -> Result<(), Diagnostic> {
-    Checker { schema }.run().map(drop)
+    Checker::new(schema)?.run().map(drop)
 }
 
 struct Checker<'a, T> {
     schema: &'a SchemaIr<T>,
+    catalog: Catalog<'a>,
 }
 
 #[derive(Default)]
@@ -41,7 +43,25 @@ struct Locals {
     used: HashSet<LocalId>,
 }
 
-impl<T: TypeSlot> Checker<'_, T> {
+impl<'a, T: TypeSlot> Checker<'a, T> {
+    fn new(schema: &'a SchemaIr<T>) -> Result<Self, Diagnostic> {
+        let catalog = Catalog::new(schema.declarations.iter().map(|decl| {
+            let kind = match &decl.value.kind {
+                DeclKind::Record(fields) => DataKind::Record(fields),
+                DeclKind::Table(fields) => DataKind::Table(fields),
+                DeclKind::Proc { .. } | DeclKind::Query { .. } => {
+                    DataKind::Operation
+                }
+            };
+            Entry {
+                id: decl.value.id,
+                name: &decl.value.name,
+                kind,
+            }
+        }))?;
+        Ok(Self { schema, catalog })
+    }
+
     fn run(&self) -> Result<SchemaIr, Diagnostic> {
         self.check_declarations()?;
         Ok(SchemaIr {
@@ -57,73 +77,24 @@ impl<T: TypeSlot> Checker<'_, T> {
     }
 
     fn check_declarations(&self) -> Result<(), Diagnostic> {
-        let mut ids = HashSet::new();
-        let mut names = HashSet::new();
         for decl in &self.schema.declarations {
-            let decl = &decl.value;
-            if !ids.insert(decl.id) || !names.insert(&decl.name.value) {
-                return Err(Diagnostic::new(
-                    "duplicate declaration ID or name",
-                    &decl.name.span,
-                ));
-            }
-
-            match &decl.kind {
-                DeclKind::Record(fields) | DeclKind::Table(fields) => {
-                    let table = matches!(decl.kind, DeclKind::Table(_));
-                    let mut fields_seen = HashSet::new();
-                    let mut names_seen = HashSet::new();
-                    let mut identity_seen = false;
-                    for field in fields {
-                        let field = &field.value;
-                        if !fields_seen.insert(field.id)
-                            || !names_seen.insert(&field.name.value)
-                        {
-                            return Err(Diagnostic::new(
-                                "duplicate field ID or name",
-                                &field.name.span,
-                            ));
-                        }
-                        if field.identity {
-                            if !table
-                                || identity_seen
-                                || field.ty.value != Type::Ref(decl.id)
-                            {
-                                return Err(Diagnostic::new(
-                                    "invalid identity field",
-                                    &field.name.span,
-                                ));
-                            }
-                            identity_seen = true;
-                        }
-                        self.valid_type(&field.ty.value, &field.ty.span)?;
-                    }
-                }
+            match &decl.value.kind {
+                DeclKind::Record(_) | DeclKind::Table(_) => {}
                 DeclKind::Proc {
                     parameters, result, ..
                 } => {
                     self.valid_parameters(parameters)?;
                     if let Some(result) = result {
-                        self.valid_type(&result.value, &result.span)?;
+                        self.catalog.valid_type(&result.value, &result.span)?;
                     }
                 }
                 DeclKind::Query {
                     parameters, result, ..
                 } => {
                     self.valid_parameters(parameters)?;
-                    self.valid_type(&result.value, &result.span)?;
+                    self.catalog.valid_type(&result.value, &result.span)?;
                 }
             }
-        }
-        let mut visited = HashSet::new();
-        let mut active = HashSet::new();
-        for decl in &self.schema.declarations {
-            self.check_containment(
-                decl.value.id,
-                &decl.value.name.span,
-                &mut visited,
-                &mut active,
-            )?;
         }
         Ok(())
     }
@@ -133,74 +104,11 @@ impl<T: TypeSlot> Checker<'_, T> {
         parameters: &[Spanned<Binding>],
     ) -> Result<(), Diagnostic> {
         for parameter in parameters {
-            self.valid_type(
+            self.catalog.valid_type(
                 &parameter.value.ty.value,
                 &parameter.value.ty.span,
             )?;
         }
-        Ok(())
-    }
-
-    fn valid_type(
-        &self,
-        ty: &Type,
-        span: &Option<Range<usize>>,
-    ) -> Result<(), Diagnostic> {
-        match ty {
-            Type::Scalar(_) => (),
-            Type::Named(id) => {
-                self.record(*id, span)?;
-            }
-            Type::Row(id) => {
-                self.table(*id, span)?;
-            }
-            Type::Ref(id) => {
-                let fields = self.table(*id, span)?;
-                if !fields.iter().any(|field| field.value.identity) {
-                    return Err(Diagnostic::new(
-                        "reference target requires a table identity",
-                        span,
-                    ));
-                }
-            }
-            Type::Seq(element) => self.valid_type(element, span)?,
-        }
-        Ok(())
-    }
-
-    fn check_containment(
-        &self,
-        id: DeclId,
-        span: &Option<Range<usize>>,
-        visited: &mut HashSet<DeclId>,
-        active: &mut HashSet<DeclId>,
-    ) -> Result<(), Diagnostic> {
-        if visited.contains(&id) {
-            return Ok(());
-        }
-        if !active.insert(id) {
-            return Err(Diagnostic::new("cyclic value type definition", span));
-        }
-        if let DeclKind::Table(fields) | DeclKind::Record(fields) =
-            &self.declaration(id, span)?.kind
-        {
-            for field in fields {
-                let mut ty = &field.value.ty.value;
-                while let Type::Seq(element) = ty {
-                    ty = element;
-                }
-                if let Type::Named(next) | Type::Row(next) = ty {
-                    self.check_containment(
-                        *next,
-                        &field.value.ty.span,
-                        visited,
-                        active,
-                    )?;
-                }
-            }
-        }
-        active.remove(&id);
-        visited.insert(id);
         Ok(())
     }
 
@@ -332,8 +240,8 @@ impl<T: TypeSlot> Checker<'_, T> {
             ExprKind::Field { base, field } => {
                 let base = self.expression(base, None, locals)?;
                 let fields = match base.value.ty {
-                    Type::Named(id) => self.record(id, &base.span)?,
-                    Type::Row(id) => self.table(id, &base.span)?,
+                    Type::Named(id) => self.catalog.record(id, &base.span)?,
+                    Type::Row(id) => self.catalog.table(id, &base.span)?,
                     _ => {
                         return Err(Diagnostic::new(
                             "field access requires a record or row value",
@@ -351,7 +259,8 @@ impl<T: TypeSlot> Checker<'_, T> {
                 )
             }
             ExprKind::Construct { record, fields } => {
-                let members = self.record(record.value, &record.span)?;
+                let members =
+                    self.catalog.record(record.value, &record.span)?;
                 let fields =
                     self.assignments(members, fields, &expr.span, locals)?;
                 (
@@ -367,9 +276,12 @@ impl<T: TypeSlot> Checker<'_, T> {
                 projection,
                 terminal_span,
             } => {
-                self.table(source.value.table.value, &source.value.table.span)?;
+                self.catalog.table(
+                    source.value.table.value,
+                    &source.value.table.span,
+                )?;
                 if let Some(binding) = &source.value.binding {
-                    self.expect_type(
+                    self.catalog.expect_type(
                         &Type::Row(source.value.table.value),
                         &binding.value.ty.value,
                         &binding.span,
@@ -391,15 +303,15 @@ impl<T: TypeSlot> Checker<'_, T> {
             }
             ExprKind::Insert(insert) => {
                 let ty = Type::Ref(insert.table.value);
-                self.valid_type(&ty, &insert.table.span)?;
+                self.catalog.valid_type(&ty, &insert.table.span)?;
                 (ty, ExprKind::Insert(self.insert(insert, locals)?))
             }
         };
         if let Some(expected) = expected {
-            self.expect_type(expected, &ty, &expr.span)?;
+            self.catalog.expect_type(expected, &ty, &expr.span)?;
         }
         if let Some(recorded) = expr.value.ty.recorded() {
-            self.expect_type(&ty, recorded, &expr.span)?;
+            self.catalog.expect_type(&ty, recorded, &expr.span)?;
         }
         Ok(copy_span(expr, Expression { ty, kind }))
     }
@@ -445,7 +357,8 @@ impl<T: TypeSlot> Checker<'_, T> {
         insert: &Insert<T>,
         locals: &mut Locals,
     ) -> Result<Insert, Diagnostic> {
-        let members = self.table(insert.table.value, &insert.table.span)?;
+        let members =
+            self.catalog.table(insert.table.value, &insert.table.span)?;
         Ok(Insert {
             table: insert.table.clone(),
             fields: self.assignments(
@@ -509,86 +422,6 @@ impl<T: TypeSlot> Checker<'_, T> {
         }
         Ok(fields)
     }
-
-    fn declaration(
-        &self,
-        id: DeclId,
-        span: &Option<Range<usize>>,
-    ) -> Result<&Declaration<T>, Diagnostic> {
-        self.schema
-            .declaration(id)
-            .map(|decl| &decl.value)
-            .ok_or_else(|| {
-                Diagnostic::new(
-                    format!("unknown declaration ID {}", id.0),
-                    span,
-                )
-            })
-    }
-
-    fn table(
-        &self,
-        id: DeclId,
-        span: &Option<Range<usize>>,
-    ) -> Result<&[Spanned<Field>], Diagnostic> {
-        let decl = self.declaration(id, span)?;
-        match &decl.kind {
-            DeclKind::Table(fields) => Ok(fields),
-            _ => Err(Diagnostic::new(
-                format!("{} is not a table", decl.name.value),
-                span,
-            )),
-        }
-    }
-
-    fn record(
-        &self,
-        id: DeclId,
-        span: &Option<Range<usize>>,
-    ) -> Result<&[Spanned<Field>], Diagnostic> {
-        let decl = self.declaration(id, span)?;
-        match &decl.kind {
-            DeclKind::Record(fields) => Ok(fields),
-            _ => Err(Diagnostic::new(
-                format!("{} is not a record type", decl.name.value),
-                span,
-            )),
-        }
-    }
-
-    fn expect_type(
-        &self,
-        expected: &Type,
-        actual: &Type,
-        span: &Option<Range<usize>>,
-    ) -> Result<(), Diagnostic> {
-        if expected == actual {
-            return Ok(());
-        }
-        Err(Diagnostic::new(
-            format!(
-                "expected type {}, found {}",
-                self.type_name(expected),
-                self.type_name(actual)
-            ),
-            span,
-        ))
-    }
-
-    fn type_name(&self, ty: &Type) -> String {
-        let name = |id| {
-            self.schema.declaration(id).map_or_else(
-                || format!("#{}", id.0),
-                |decl| decl.value.name.value.clone(),
-            )
-        };
-        match ty {
-            Type::Scalar(scalar) => scalar.name().into(),
-            Type::Named(id) | Type::Row(id) => name(*id),
-            Type::Ref(id) => format!("ref<{}>", name(*id)),
-            Type::Seq(inner) => format!("seq<{}>", self.type_name(inner)),
-        }
-    }
 }
 
 impl Locals {
@@ -602,22 +435,6 @@ impl Locals {
         self.visible.insert(binding.value.id, binding.value.clone());
         Ok(())
     }
-}
-
-fn find_field<'a>(
-    fields: &'a [Spanned<Field>],
-    field: &Spanned<FieldId>,
-) -> Result<&'a Field, Diagnostic> {
-    fields
-        .iter()
-        .find(|decl| decl.value.id == field.value)
-        .map(|decl| &decl.value)
-        .ok_or_else(|| {
-            Diagnostic::new(
-                format!("unknown field ID {}", field.value.0),
-                &field.span,
-            )
-        })
 }
 
 fn copy_span<T, U>(original: &Spanned<T>, value: U) -> Spanned<U> {

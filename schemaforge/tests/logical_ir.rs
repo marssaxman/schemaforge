@@ -1,0 +1,162 @@
+use std::path::Path;
+
+use schemaforge::frontend::parse_ast_for_path;
+use schemaforge::ir::{logical, schema};
+use schemaforge::passes::{lower_logical, resolve_schema};
+use schemaforge::registry::find_pass;
+use schemaforge::Error;
+
+const PEOPLE: &str = include_str!(
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.schemaforge"
+);
+const SCHEMA: &str = include_str!(
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.ir.kdl"
+);
+const LOGICAL: &str = include_str!(
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.logical.kdl"
+);
+
+fn lower(source: &str) -> logical::LogicalIr {
+    let ast =
+        parse_ast_for_path(Path::new("schema.schemaforge"), source).unwrap();
+    let schema = resolve_schema::run(&ast).unwrap();
+    lower_logical::run(&schema).unwrap()
+}
+
+#[test]
+fn people_logical_pass_matches_the_golden() {
+    let pass = find_pass("lower-logical").unwrap();
+    assert_eq!((pass.run)(SCHEMA).unwrap(), LOGICAL);
+    let ir = logical::parse_kdl(LOGICAL).unwrap();
+    logical::verify(&ir).unwrap();
+    assert_eq!(logical::print_kdl(&ir), LOGICAL);
+}
+
+#[test]
+fn source_spans_survive_lowering_and_serialization() {
+    let ir = lower(PEOPLE);
+    let logical::DeclKind::Query { body, .. } = &ir.declarations[3].value.kind
+    else {
+        panic!("expected People query");
+    };
+    let logical::ValueKind::Collect(project) = &body.value.kind else {
+        panic!("expected a collection");
+    };
+    let logical::Stream::Project { input, value, .. } = &project.value else {
+        panic!("expected a projection");
+    };
+    let logical::Stream::Scan { table } = &input.value else {
+        panic!("expected a scan");
+    };
+    let logical::ValueKind::Construct { fields, .. } = &value.value.kind else {
+        panic!("expected record construction");
+    };
+    let logical::ValueKind::ReadField { field, .. } =
+        &fields[0].value.value.value.kind
+    else {
+        panic!("expected a field read");
+    };
+
+    let text =
+        |span: &Option<std::ops::Range<usize>>| &PEOPLE[span.clone().unwrap()];
+    assert_eq!(text(&table.span), "people");
+    assert_eq!(text(&input.span), "from person in people");
+    assert!(text(&project.span).starts_with("select PersonSummary"));
+    assert_eq!(text(&field.span), "name");
+    assert_eq!(logical::parse_kdl(&logical::print_kdl(&ir)).unwrap(), ir);
+}
+
+#[test]
+fn insert_statements_and_inputs_keep_source_order() {
+    let source = PEOPLE.replace(
+        "insert people { id = id, name = name, age = age };",
+        "insert people { age = id, name = name, id = age };\n  \
+         insert people { id = id, age = age, name = name };",
+    );
+    let ir = lower(&source);
+    let logical::DeclKind::Proc { body, .. } = &ir.declarations[2].value.kind
+    else {
+        panic!("expected People procedure");
+    };
+    let inserts: Vec<_> = body
+        .value
+        .iter()
+        .map(|stmt| {
+            let logical::Statement::Insert(insert) = &stmt.value else {
+                panic!("expected insert");
+            };
+            insert
+                .fields
+                .iter()
+                .map(|field| {
+                    let logical::ValueKind::Local(local) =
+                        field.value.value.value.kind
+                    else {
+                        panic!("expected local input");
+                    };
+                    (field.value.field.value.0, local.0)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        inserts,
+        [vec![(2, 0), (1, 1), (0, 2)], vec![(0, 0), (2, 2), (1, 1)]]
+    );
+    assert_eq!(logical::parse_kdl(&logical::print_kdl(&ir)).unwrap(), ir);
+}
+
+#[test]
+fn verifier_checks_scan_targets_and_keeps_both_diagnostic_spans() {
+    let mut ir = lower(PEOPLE);
+    let record_span = ir.declarations[0].value.name.span.clone();
+    let logical::DeclKind::Query { body, .. } =
+        &mut ir.declarations[3].value.kind
+    else {
+        panic!("expected People query");
+    };
+    let logical::ValueKind::Collect(project) = &mut body.value.kind else {
+        panic!("expected a collection");
+    };
+    let logical::Stream::Project { input, .. } = &mut project.value else {
+        panic!("expected a projection");
+    };
+    let logical::Stream::Scan { table } = &mut input.value else {
+        panic!("expected a scan");
+    };
+    let table_span = table.span.clone();
+    table.value = schema::DeclId(0);
+
+    let Err(Error::Logical(err)) = logical::parse_kdl(&logical::print_kdl(&ir))
+    else {
+        panic!("expected a logical verifier error");
+    };
+    assert_eq!(err.message, "PersonSummary is not a table");
+    assert_eq!(err.span, table_span);
+    assert_eq!(err.related, record_span);
+}
+
+#[test]
+fn verifier_checks_query_result_types() {
+    let ir = LOGICAL.replacen(
+        "result {\n            seq {\n                named 0\n            }",
+        "result {\n            named 0",
+        1,
+    );
+    let Err(Error::Logical(err)) = logical::parse_kdl(&ir) else {
+        panic!("expected a logical verifier error");
+    };
+    assert_eq!(
+        err.message,
+        "expected type PersonSummary, found seq<PersonSummary>"
+    );
+}
+
+#[test]
+fn verifier_accepts_consistent_id_renaming() {
+    let renamed = LOGICAL
+        .replace("table 1", "table 99")
+        .replace("row 1", "row 99");
+    let ir = logical::parse_kdl(&renamed).unwrap();
+    assert_eq!(logical::print_kdl(&ir), renamed);
+}

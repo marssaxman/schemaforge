@@ -5,9 +5,10 @@
 //! without relying on names or positions in the serialized IR. Source byte
 //! ranges are optional so fixtures can omit them.
 
+pub(super) mod catalog;
 mod check;
 mod effects;
-mod kdl;
+pub(super) mod kdl;
 pub mod prototype;
 mod types;
 
