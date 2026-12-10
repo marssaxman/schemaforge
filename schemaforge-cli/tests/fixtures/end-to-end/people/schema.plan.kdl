@@ -1,0 +1,136 @@
+plan {
+    name "people_demo"
+    record 0 {
+        name "PersonSummary"
+        field 0 {
+            name "name"
+            scalar "text"
+        }
+        field 1 {
+            name "id"
+            scalar "i64"
+        }
+    }
+    table 1 {
+        name "people"
+        vector {
+            field 0 {
+                name "id"
+                scalar "i64"
+            }
+            field 1 {
+                name "name"
+                scalar "text"
+            }
+            field 2 {
+                name "age"
+                scalar "i64"
+            }
+        }
+    }
+    proc 2 {
+        name "insert_person"
+        parameters {
+            binding 0 {
+                name "id"
+                scalar "i64"
+            }
+            binding 1 {
+                name "name"
+                scalar "text"
+            }
+            binding 2 {
+                name "age"
+                scalar "i64"
+            }
+        }
+        block {
+            append {
+                table 1
+                write {
+                    slot 0
+                    local 0 {
+                        type {
+                            scalar "i64"
+                        }
+                    }
+                }
+                write {
+                    slot 1
+                    local 1 {
+                        type {
+                            scalar "text"
+                        }
+                    }
+                }
+                write {
+                    slot 2
+                    local 2 {
+                        type {
+                            scalar "i64"
+                        }
+                    }
+                }
+            }
+        }
+    }
+    query 3 {
+        name "list_names_and_ids"
+        parameters
+        result {
+            seq {
+                named 0
+            }
+        }
+        vector-scan {
+            type {
+                seq {
+                    named 0
+                }
+            }
+            source {
+                table 1
+            }
+            projection {
+                binding 0 {
+                    name "person"
+                    row 1
+                }
+                construct {
+                    type {
+                        named 0
+                    }
+                    record 0
+                    assign {
+                        field 0
+                        load-slot {
+                            type {
+                                scalar "text"
+                            }
+                            slot 1
+                            local 0 {
+                                type {
+                                    row 1
+                                }
+                            }
+                        }
+                    }
+                    assign {
+                        field 1
+                        load-slot {
+                            type {
+                                scalar "i64"
+                            }
+                            slot 0
+                            local 0 {
+                                type {
+                                    row 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -14,6 +14,8 @@ pub enum Error {
     Schema(#[from] crate::ir::schema::Diagnostic),
     #[error("logical IR error: {0}")]
     Logical(crate::ir::schema::Diagnostic),
+    #[error("plan IR error: {0}")]
+    Plan(crate::ir::schema::Diagnostic),
 }
 
 impl From<kdl::KdlError> for Error {

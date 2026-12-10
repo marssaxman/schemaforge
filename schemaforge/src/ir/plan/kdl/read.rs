@@ -1,0 +1,145 @@
+use kdl::{KdlDocument, KdlNode, KdlValue};
+
+use crate::ir::ast::Spanned;
+use crate::ir::kdl::{group, wrapper, Node};
+use crate::ir::schema::kdl::read::{
+    binding, field, id, name, parameters, plain_type, reference, result_type,
+    table,
+};
+use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
+use crate::Error;
+
+use super::super::types::*;
+use super::super::verify;
+
+/// Read a physical plan and verify it before code generation.
+pub fn parse_kdl(source: &str) -> Result<PlanIr, Error> {
+    let document: KdlDocument = source.parse()?;
+    let [root] = document.nodes() else {
+        return Err(Error::Parse("expected one plan IR node".into()));
+    };
+    let mut root = Node::named(root, "plan")?;
+    let name = root.child(name)?;
+    let declarations = root.children(declaration)?;
+    let plan = PlanIr {
+        name,
+        declarations,
+        span: root.finish(())?.span,
+    };
+    verify(&plan).map_err(Error::Plan)?;
+    Ok(plan)
+}
+
+fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
+    let mut node = Node::new(raw)?;
+    let id = DeclId(id(&mut node)?);
+    let name = node.child(name)?;
+    let kind = match node.tag {
+        "record" => DeclKind::Record(node.children(field)?),
+        "table" => DeclKind::Table(VectorLayout {
+            slots: node.child(|raw| group(raw, "vector", field))?,
+        }),
+        "proc" => DeclKind::Proc {
+            parameters: node.child(parameters)?,
+            result: node.optional("result", result_type)?,
+            body: node.child(block)?,
+        },
+        "query" => DeclKind::Query {
+            parameters: node.child(parameters)?,
+            result: node.child(result_type)?,
+            body: node.child(value)?,
+        },
+        _ => return Err(node.error("unknown plan declaration")),
+    };
+    node.finish(Declaration { id, name, kind })
+}
+
+fn block(raw: &KdlNode) -> Result<Spanned<Vec<Spanned<Statement>>>, Error> {
+    let mut node = Node::named(raw, "block")?;
+    let statements = node.children(statement)?;
+    node.finish(statements)
+}
+
+fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
+    let mut node = Node::new(raw)?;
+    let stmt = match node.tag {
+        "append" => Statement::Append(Append {
+            table: node.child(table)?,
+            inputs: node.children(slot_value)?,
+        }),
+        "return" => {
+            let result = if node.has_children() {
+                Some(node.child(value)?)
+            } else {
+                None
+            };
+            Statement::Return(result)
+        }
+        _ => return Err(node.error("unknown plan statement")),
+    };
+    node.finish(stmt)
+}
+
+fn slot_value(raw: &KdlNode) -> Result<Spanned<SlotValue>, Error> {
+    let mut node = Node::named(raw, "write")?;
+    let slot = node.child(|raw| reference(raw, "slot", Slot))?;
+    let value = node.child(value)?;
+    node.finish(SlotValue { slot, value })
+}
+
+fn field_value(raw: &KdlNode) -> Result<Spanned<FieldValue>, Error> {
+    let mut node = Node::named(raw, "assign")?;
+    let field = node.child(|raw| reference(raw, "field", FieldId))?;
+    let value = node.child(value)?;
+    node.finish(FieldValue { field, value })
+}
+
+fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
+    let mut node = Node::new(raw)?;
+    let ty = node.child(|raw| wrapper(raw, "type", plain_type))?;
+    let kind = match node.tag {
+        "local" => ValueKind::Local(LocalId(id(&mut node)?)),
+        "integer" => {
+            let value = node
+                .string()?
+                .parse()
+                .map_err(|_| node.error("invalid unsigned integer literal"))?;
+            ValueKind::Literal(Literal::Integer(value))
+        }
+        "text" => ValueKind::Literal(Literal::Text(node.string()?.to_owned())),
+        "bool" => ValueKind::Literal(Literal::Bool(
+            node.argument(KdlValue::as_bool, "a boolean")?,
+        )),
+        "load-slot" => ValueKind::LoadSlot {
+            slot: node.child(|raw| reference(raw, "slot", Slot))?,
+            base: Box::new(node.child(value)?),
+        },
+        "read-field" => ValueKind::ReadField {
+            field: node.child(|raw| reference(raw, "member", FieldId))?,
+            base: Box::new(node.child(value)?),
+        },
+        "construct" => ValueKind::Construct {
+            record: node.child(|raw| reference(raw, "record", DeclId))?,
+            fields: node.children(field_value)?,
+        },
+        "vector-scan" => ValueKind::VectorScan {
+            source: node.child(scan_source)?,
+            projection: Box::new(node.child(projection)?),
+        },
+        _ => return Err(node.error("unknown plan value")),
+    };
+    node.finish(Value { ty, kind })
+}
+
+fn scan_source(raw: &KdlNode) -> Result<Spanned<ScanSource>, Error> {
+    let mut node = Node::named(raw, "source")?;
+    let table = node.child(table)?;
+    node.finish(ScanSource { table })
+}
+
+fn projection(raw: &KdlNode) -> Result<Spanned<Projection>, Error> {
+    let mut node = Node::named(raw, "projection")?;
+    let binding = node.optional("binding", binding)?;
+    let value = node.child(value)?;
+    node.finish(Projection { binding, value })
+}

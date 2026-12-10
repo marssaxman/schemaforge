@@ -35,7 +35,13 @@ fn lower_logical(input: &str) -> Result<String, Error> {
     Ok(ir::logical::print_kdl(&logical))
 }
 
-static PASS_REGISTRY: [PassSpec; 3] = [
+fn plan_scan(input: &str) -> Result<String, Error> {
+    let logical = ir::logical::parse_kdl(input)?;
+    let plan = passes::plan_scan::run(&logical).map_err(Error::Plan)?;
+    Ok(ir::plan::print_kdl(&plan))
+}
+
+static PASS_REGISTRY: [PassSpec; 4] = [
     PassSpec {
         name: "resolve",
         help: "Resolve the prototype AST",
@@ -50,5 +56,10 @@ static PASS_REGISTRY: [PassSpec; 3] = [
         name: "lower-logical",
         help: "Lower schema IR into backend-independent logical operations",
         run: lower_logical,
+    },
+    PassSpec {
+        name: "plan-scan",
+        help: "Plan vector storage, appends, and sequential scans",
+        run: plan_scan,
     },
 ];
