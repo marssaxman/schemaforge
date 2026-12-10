@@ -1,0 +1,2 @@
+span 67..71
+cause expected an expression after then

@@ -1,0 +1,2 @@
+span 60..61
+cause expected a subscript expression

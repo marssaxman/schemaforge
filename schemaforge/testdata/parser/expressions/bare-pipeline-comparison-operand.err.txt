@@ -1,0 +1,2 @@
+span 64..68
+cause a pipeline used as a comparison operand needs parentheses

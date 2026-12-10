@@ -1,0 +1,10 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<i64> {
+  [
+    run(),
+    run(seed,),
+    run(seed, limit_value),
+    run(seed, fallback,),
+  ]
+}

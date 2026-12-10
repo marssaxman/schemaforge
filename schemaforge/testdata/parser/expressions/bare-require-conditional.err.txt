@@ -1,0 +1,2 @@
+span 62..64
+cause a conditional used as a require operand needs parentheses

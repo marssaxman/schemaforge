@@ -1,0 +1,12 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<i64> {
+  [
+    if exists x then a else b,
+    if (exists x) then a else b,
+    if require flag then a else b,
+    if if a then b else c then d else e,
+    if flag then a else b + c,
+    (if flag then a else b) + c,
+  ]
+}

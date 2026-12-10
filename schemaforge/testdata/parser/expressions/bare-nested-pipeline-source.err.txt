@@ -1,0 +1,2 @@
+span 69..73
+cause a nested pipeline used as a source needs parentheses

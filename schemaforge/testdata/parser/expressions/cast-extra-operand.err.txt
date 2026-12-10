@@ -1,0 +1,2 @@
+span 68..69
+cause expected a closing parenthesis after the cast operand

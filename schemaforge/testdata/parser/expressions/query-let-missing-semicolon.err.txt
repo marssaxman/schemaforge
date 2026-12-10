@@ -1,0 +1,2 @@
+span 67..71
+cause expected a semicolon after the local binding

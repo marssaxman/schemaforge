@@ -1,0 +1,106 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "bool"
+                    }
+                }
+            }
+            body {
+                list {
+                    exists {
+                        pipeline {
+                            from {
+                                binding {
+                                    name "r"
+                                }
+                                source {
+                                    name-expr {
+                                        name "T"
+                                    }
+                                }
+                            }
+                            select {
+                                name-expr {
+                                    name "r"
+                                }
+                            }
+                        }
+                    }
+                    exists {
+                        group {
+                            body {
+                                pipeline {
+                                    from {
+                                        binding {
+                                            name "r"
+                                        }
+                                        source {
+                                            name-expr {
+                                                name "T"
+                                            }
+                                        }
+                                    }
+                                    select {
+                                        name-expr {
+                                            name "r"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    unary {
+                        operator "require"
+                        group {
+                            body {
+                                pipeline {
+                                    from {
+                                        binding {
+                                            name "r"
+                                        }
+                                        source {
+                                            name-expr {
+                                                name "T"
+                                            }
+                                        }
+                                    }
+                                    select {
+                                        mode "maybe_one"
+                                        name-expr {
+                                            name "r"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    unary {
+                        operator "require"
+                        group {
+                            body {
+                                if {
+                                    name-expr {
+                                        name "flag"
+                                    }
+                                    name-expr {
+                                        name "left"
+                                    }
+                                    name-expr {
+                                        name "right"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

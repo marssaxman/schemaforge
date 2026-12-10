@@ -1,0 +1,10 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<bool> {
+  [
+    exists from r in T select r,
+    exists (from r in T select r),
+    require (from r in T select maybe_one r),
+    require (if flag then left else right),
+  ]
+}

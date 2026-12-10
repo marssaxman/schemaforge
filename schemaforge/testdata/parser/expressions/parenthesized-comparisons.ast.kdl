@@ -1,0 +1,87 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "bool"
+                    }
+                }
+            }
+            body {
+                list {
+                    binary {
+                        operator "=="
+                        group {
+                            body {
+                                binary {
+                                    operator "<"
+                                    name-expr {
+                                        name "a"
+                                    }
+                                    name-expr {
+                                        name "b"
+                                    }
+                                }
+                            }
+                        }
+                        name-expr {
+                            name "ready"
+                        }
+                    }
+                    binary {
+                        operator "=="
+                        name-expr {
+                            name "ready"
+                        }
+                        group {
+                            body {
+                                binary {
+                                    operator "<"
+                                    name-expr {
+                                        name "a"
+                                    }
+                                    name-expr {
+                                        name "b"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    binary {
+                        operator "in"
+                        unary {
+                            operator "not"
+                            name-expr {
+                                name "key"
+                            }
+                        }
+                        name-expr {
+                            name "keys"
+                        }
+                    }
+                    unary {
+                        operator "not"
+                        group {
+                            body {
+                                binary {
+                                    operator "in"
+                                    name-expr {
+                                        name "key"
+                                    }
+                                    name-expr {
+                                        name "keys"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

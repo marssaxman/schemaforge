@@ -1,0 +1,122 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    if {
+                        exists {
+                            name-expr {
+                                name "x"
+                            }
+                        }
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    if {
+                        group {
+                            body {
+                                exists {
+                                    name-expr {
+                                        name "x"
+                                    }
+                                }
+                            }
+                        }
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    if {
+                        unary {
+                            operator "require"
+                            name-expr {
+                                name "flag"
+                            }
+                        }
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    if {
+                        if {
+                            name-expr {
+                                name "a"
+                            }
+                            name-expr {
+                                name "b"
+                            }
+                            name-expr {
+                                name "c"
+                            }
+                        }
+                        name-expr {
+                            name "d"
+                        }
+                        name-expr {
+                            name "e"
+                        }
+                    }
+                    if {
+                        name-expr {
+                            name "flag"
+                        }
+                        name-expr {
+                            name "a"
+                        }
+                        binary {
+                            operator "+"
+                            name-expr {
+                                name "b"
+                            }
+                            name-expr {
+                                name "c"
+                            }
+                        }
+                    }
+                    binary {
+                        operator "+"
+                        group {
+                            body {
+                                if {
+                                    name-expr {
+                                        name "flag"
+                                    }
+                                    name-expr {
+                                        name "a"
+                                    }
+                                    name-expr {
+                                        name "b"
+                                    }
+                                }
+                            }
+                        }
+                        name-expr {
+                            name "c"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

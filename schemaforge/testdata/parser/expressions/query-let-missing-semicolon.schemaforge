@@ -1,0 +1,3 @@
+dialect 1;
+schema expressions;
+query probe() -> i64 { let seed = 1 seed }

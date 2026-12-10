@@ -1,0 +1,2 @@
+span 69..70
+cause expected a result expression after the local binding

@@ -1,0 +1,77 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "bool"
+                    }
+                }
+            }
+            body {
+                list {
+                    pipeline {
+                        from {
+                            binding {
+                                name "r"
+                            }
+                            source {
+                                name-expr {
+                                    name "T"
+                                }
+                            }
+                        }
+                        select {
+                            binary {
+                                operator "=="
+                                field {
+                                    name-expr {
+                                        name "r"
+                                    }
+                                    name "id"
+                                }
+                                name-expr {
+                                    name "wanted"
+                                }
+                            }
+                        }
+                    }
+                    binary {
+                        operator "=="
+                        group {
+                            body {
+                                pipeline {
+                                    from {
+                                        binding {
+                                            name "r"
+                                        }
+                                        source {
+                                            name-expr {
+                                                name "T"
+                                            }
+                                        }
+                                    }
+                                    select {
+                                        field {
+                                            name-expr {
+                                                name "r"
+                                            }
+                                            name "id"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        name-expr {
+                            name "wanted"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

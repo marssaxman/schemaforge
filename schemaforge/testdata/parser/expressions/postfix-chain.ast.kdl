@@ -1,0 +1,99 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    field {
+                        index {
+                            field {
+                                call {
+                                    name-expr {
+                                        name "factory"
+                                    }
+                                    arguments {
+                                        name-expr {
+                                            name "seed"
+                                        }
+                                    }
+                                }
+                                name "rows"
+                            }
+                            name-expr {
+                                name "pos"
+                            }
+                        }
+                        name "label"
+                    }
+                    field {
+                        call {
+                            index {
+                                name-expr {
+                                    name "handlers"
+                                }
+                                name-expr {
+                                    name "slot"
+                                }
+                            }
+                            arguments {
+                                name-expr {
+                                    name "input"
+                                }
+                            }
+                        }
+                        name "result"
+                    }
+                    index {
+                        index {
+                            name-expr {
+                                name "matrix"
+                            }
+                            name-expr {
+                                name "row"
+                            }
+                        }
+                        name-expr {
+                            name "column"
+                        }
+                    }
+                    unary {
+                        operator "-"
+                        index {
+                            name-expr {
+                                name "items"
+                            }
+                            name-expr {
+                                name "slot"
+                            }
+                        }
+                    }
+                    index {
+                        group {
+                            body {
+                                unary {
+                                    operator "-"
+                                    name-expr {
+                                        name "items"
+                                    }
+                                }
+                            }
+                        }
+                        name-expr {
+                            name "slot"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

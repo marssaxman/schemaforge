@@ -1,0 +1,13 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<bool> {
+  [
+    a == b,
+    a != b,
+    a < b,
+    a <= b,
+    a > b,
+    a >= b,
+    needle in haystack,
+  ]
+}

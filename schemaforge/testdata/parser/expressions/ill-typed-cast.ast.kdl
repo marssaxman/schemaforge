@@ -1,0 +1,30 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "u64"
+                    }
+                }
+            }
+            body {
+                cast {
+                    seq-type {
+                        named-type {
+                            name "u64"
+                        }
+                    }
+                    list {
+                        integer "1"
+                        integer "2"
+                    }
+                }
+            }
+        }
+    }
+}

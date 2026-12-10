@@ -1,0 +1,5 @@
+dialect 1;
+schema expressions;
+query probe() -> bool {
+  true + "wrong"
+}

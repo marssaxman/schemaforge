@@ -1,0 +1,22 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                named-type {
+                    name "bool"
+                }
+            }
+            body {
+                binary {
+                    operator "+"
+                    bool true
+                    text "wrong"
+                }
+            }
+        }
+    }
+}

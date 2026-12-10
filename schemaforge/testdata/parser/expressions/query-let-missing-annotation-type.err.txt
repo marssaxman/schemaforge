@@ -1,0 +1,2 @@
+span 64..65
+cause expected a type after the local annotation colon

@@ -1,0 +1,2 @@
+span 61..67
+cause prefix exists used as an arithmetic operand needs parentheses

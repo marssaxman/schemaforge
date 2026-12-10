@@ -1,0 +1,13 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<i64> {
+  [
+    require value + delta,
+    require (value + delta),
+    exists left + right,
+    (exists left) + right,
+    require item.owner,
+    (require item).owner,
+    not require -count,
+  ]
+}

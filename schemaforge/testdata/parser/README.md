@@ -59,3 +59,32 @@ Case names in this table are under [`types/`](types/).
 | `type` | `type-forms` covers named, reference, optional, sequence, enum, and record types. It also covers nested adjacent closers and unresolved names. Rejections are `ref-requires-name`, `empty-optional`, `seq-trailing-comma`, and `nested-missing-close`. |
 | `identifier_list` in an enum | `type-forms` covers one or more members and a trailing comma. Rejections are `empty-enum` and `enum-double-comma`. |
 | `type_field` | `type-forms` covers empty, single, and multiple record fields, including a trailing comma. Rejections are `empty-record-with-comma` and `record-semicolon-separator`. |
+
+## Expressions and expression bodies
+
+Case names in this section are under [`expressions/`](expressions/).
+Related expressions share a list result so their expected subtrees can
+be compared side by side. The fixtures use distinct operands to make
+reversed operands and incorrect grouping visible.
+
+| Production | Accepted cases |
+| --- | --- |
+| `or_expr`, `and_expr`, `compare_expr` | `boolean-precedence` puts the tighter operator first and second at both precedence boundaries. `boolean-chains` pins left-associative `or` and `and`. `comparison-operators` covers every comparison and membership operator. |
+| `compare_expr`, `add_expr`, `multiply_expr`, `unary_expr` | `arithmetic-precedence` covers comparison/addition, addition/multiplication, and multiplication/unary in both orders. `arithmetic-chains` pins subtraction, division, and mixed operators at the same precedence. |
+| `unary_expr`, `exists_expr`, `paren_expr` | `parenthesized-comparisons` tests grouping on both sides of equality and around membership. `unary-and-exists` distinguishes the operand boundaries of `require` and prefix `exists`, including field access and stacked prefixes. |
+| `postfix_expr`, `arguments` | `postfix-chain` alternates calls, fields, and subscripts and compares a unary expression around a subscript with a subscript around a grouped unary expression. `call-argument-lists` covers empty, single, and multiple arguments, including trailing commas. |
+| `primary`, `list`, `record`, `record_field`, `cast_expr` | `collection-literals` covers names and scalar literals, empty and populated lists and records, and trailing commas. `casts-and-postfix` covers a compound operand, nested destination type, and postfix suffixes after a cast or list. `ill-typed-operator` and `ill-typed-cast` are accepted syntax for deliberate static errors. |
+| `expression_body`, `let_binding`, `paren_expr` | `query-local-lets` and `group-local-lets` preserve ordered annotated and unannotated bindings followed by the result expression. |
+| `if_expr` | `conditional-boundaries` covers nested conditions, `exists` and `require` in the test, and the boundary between the else branch and an enclosing binary expression. |
+| `pipeline_expr` within `expr`, `paren_expr`, and `arguments` | `pipeline-projection-boundary` puts equality inside and outside a projection. `pipeline-arguments-and-sources` covers a bare pipeline argument, a grouped pipeline with a postfix subscript, and a grouped pipeline source. `pipeline-prefixes` compares grouped and bare pipelines under `exists` and applies `require` to grouped expressions. `nested-pipeline-terminals` pins both projections with and without explicit grouping in the filter. |
+
+| Production | Rejected cases |
+| --- | --- |
+| `compare_expr` | `ordered-comparison-chain`, `equality-comparison-chain`, `membership-then-comparison`, `comparison-then-membership` |
+| `expression_body`, `let_binding` in queries | `empty-query-body`, `query-lets-without-result`, `query-result-semicolon`, `query-extra-expression`, `query-let-missing-semicolon`, `query-let-missing-annotation-type`, `query-missing-close` |
+| `paren_expr`, `let_binding` in groups | `empty-parentheses`, `group-lets-without-result`, `group-result-semicolon`, `group-let-missing-semicolon`, `group-missing-close` |
+| `postfix_expr`, `arguments` | `empty-index`, `empty-call-with-comma`, `call-double-comma`, `call-missing-comma` |
+| `list`, `record`, `record_field` | `empty-list-with-comma`, `list-double-comma`, `empty-record-literal-with-comma`, `record-field-colon`, `record-missing-field-value` |
+| `cast_expr` | `cast-missing-operand`, `cast-missing-type-close`, `cast-extra-operand` |
+| `if_expr`, `exists_expr`, and their use as operands | `if-missing-then`, `if-missing-else`, `if-missing-then-expression`, `bare-conditional-operands`, `exists-missing-operand`, `bare-exists-arithmetic-operand` |
+| `unary_expr`, `compare_expr`, `from_pipeline` | `bare-require-exists`, `bare-require-conditional`, `bare-require-pipeline`, `bare-pipeline-comparison-operand`, `bare-nested-pipeline-source` |

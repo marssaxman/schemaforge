@@ -1,0 +1,81 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "bool"
+                    }
+                }
+            }
+            body {
+                list {
+                    binary {
+                        operator "or"
+                        name-expr {
+                            name "a"
+                        }
+                        binary {
+                            operator "and"
+                            name-expr {
+                                name "b"
+                            }
+                            name-expr {
+                                name "c"
+                            }
+                        }
+                    }
+                    binary {
+                        operator "or"
+                        binary {
+                            operator "and"
+                            name-expr {
+                                name "a"
+                            }
+                            name-expr {
+                                name "b"
+                            }
+                        }
+                        name-expr {
+                            name "c"
+                        }
+                    }
+                    binary {
+                        operator "and"
+                        name-expr {
+                            name "a"
+                        }
+                        binary {
+                            operator "=="
+                            name-expr {
+                                name "b"
+                            }
+                            name-expr {
+                                name "c"
+                            }
+                        }
+                    }
+                    binary {
+                        operator "and"
+                        binary {
+                            operator "=="
+                            name-expr {
+                                name "a"
+                            }
+                            name-expr {
+                                name "b"
+                            }
+                        }
+                        name-expr {
+                            name "c"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

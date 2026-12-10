@@ -1,0 +1,63 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    call {
+                        name-expr {
+                            name "run"
+                        }
+                        arguments
+                    }
+                    call {
+                        name-expr {
+                            name "run"
+                        }
+                        arguments {
+                            name-expr {
+                                name "seed"
+                            }
+                        }
+                    }
+                    call {
+                        name-expr {
+                            name "run"
+                        }
+                        arguments {
+                            name-expr {
+                                name "seed"
+                            }
+                            name-expr {
+                                name "limit_value"
+                            }
+                        }
+                    }
+                    call {
+                        name-expr {
+                            name "run"
+                        }
+                        arguments {
+                            name-expr {
+                                name "seed"
+                            }
+                            name-expr {
+                                name "fallback"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

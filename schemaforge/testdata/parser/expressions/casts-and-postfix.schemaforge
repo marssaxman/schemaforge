@@ -1,0 +1,10 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<i64> {
+  [
+    cast<i64>(value + delta),
+    cast<optional<seq<u64>>>(data)[offset],
+    cast<i64>(input).field,
+    [seed, fallback][offset],
+  ]
+}

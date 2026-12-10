@@ -1,0 +1,8 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<Person> {
+  [
+    from p in Person where exists from j in Job where j.owner == p.id select j select p,
+    from p in Person where exists (from j in Job where j.owner == p.id select j) select p,
+  ]
+}

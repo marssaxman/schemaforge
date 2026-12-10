@@ -1,0 +1,84 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "bool"
+                    }
+                }
+            }
+            body {
+                list {
+                    binary {
+                        operator "=="
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    binary {
+                        operator "!="
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    binary {
+                        operator "<"
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    binary {
+                        operator "<="
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    binary {
+                        operator ">"
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    binary {
+                        operator ">="
+                        name-expr {
+                            name "a"
+                        }
+                        name-expr {
+                            name "b"
+                        }
+                    }
+                    binary {
+                        operator "in"
+                        name-expr {
+                            name "needle"
+                        }
+                        name-expr {
+                            name "haystack"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

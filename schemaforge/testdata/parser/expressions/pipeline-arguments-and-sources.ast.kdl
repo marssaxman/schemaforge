@@ -1,0 +1,112 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    call {
+                        name-expr {
+                            name "count"
+                        }
+                        arguments {
+                            pipeline {
+                                from {
+                                    binding {
+                                        name "r"
+                                    }
+                                    source {
+                                        name-expr {
+                                            name "T"
+                                        }
+                                    }
+                                }
+                                select {
+                                    field {
+                                        name-expr {
+                                            name "r"
+                                        }
+                                        name "id"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    index {
+                        group {
+                            body {
+                                pipeline {
+                                    from {
+                                        binding {
+                                            name "r"
+                                        }
+                                        source {
+                                            name-expr {
+                                                name "T"
+                                            }
+                                        }
+                                    }
+                                    select {
+                                        field {
+                                            name-expr {
+                                                name "r"
+                                            }
+                                            name "id"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        name-expr {
+                            name "offset"
+                        }
+                    }
+                    pipeline {
+                        from {
+                            binding {
+                                name "chosen"
+                            }
+                            source {
+                                group {
+                                    body {
+                                        pipeline {
+                                            from {
+                                                binding {
+                                                    name "row"
+                                                }
+                                                source {
+                                                    name-expr {
+                                                        name "T"
+                                                    }
+                                                }
+                                            }
+                                            select {
+                                                name-expr {
+                                                    name "row"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "chosen"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

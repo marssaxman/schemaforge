@@ -1,0 +1,2 @@
+span 64..65
+cause expected a record field value after =

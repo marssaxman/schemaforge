@@ -1,0 +1,76 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    cast {
+                        named-type {
+                            name "i64"
+                        }
+                        binary {
+                            operator "+"
+                            name-expr {
+                                name "value"
+                            }
+                            name-expr {
+                                name "delta"
+                            }
+                        }
+                    }
+                    index {
+                        cast {
+                            optional-type {
+                                seq-type {
+                                    named-type {
+                                        name "u64"
+                                    }
+                                }
+                            }
+                            name-expr {
+                                name "data"
+                            }
+                        }
+                        name-expr {
+                            name "offset"
+                        }
+                    }
+                    field {
+                        cast {
+                            named-type {
+                                name "i64"
+                            }
+                            name-expr {
+                                name "input"
+                            }
+                        }
+                        name "field"
+                    }
+                    index {
+                        list {
+                            name-expr {
+                                name "seed"
+                            }
+                            name-expr {
+                                name "fallback"
+                            }
+                        }
+                        name-expr {
+                            name "offset"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

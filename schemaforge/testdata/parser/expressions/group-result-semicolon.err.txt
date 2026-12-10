@@ -1,0 +1,2 @@
+span 59..60
+cause unexpected semicolon after the grouped result expression

@@ -1,0 +1,2 @@
+span 60..65
+cause expected the closing brace after the query result expression

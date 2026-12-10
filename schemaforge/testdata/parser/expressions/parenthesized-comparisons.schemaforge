@@ -1,0 +1,10 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<bool> {
+  [
+    (a < b) == ready,
+    ready == (a < b),
+    not key in keys,
+    not (key in keys),
+  ]
+}

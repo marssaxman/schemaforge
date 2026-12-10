@@ -1,0 +1,76 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                named-type {
+                    name "Collections"
+                }
+            }
+            body {
+                record {
+                    assign {
+                        name "literals"
+                        list {
+                            integer "0"
+                            text "blue"
+                            bool true
+                            bool false
+                            none
+                            name-expr {
+                                name "input"
+                            }
+                        }
+                    }
+                    assign {
+                        name "empty_list"
+                        list
+                    }
+                    assign {
+                        name "one_list"
+                        list {
+                            name-expr {
+                                name "item"
+                            }
+                        }
+                    }
+                    assign {
+                        name "empty_record"
+                        record
+                    }
+                    assign {
+                        name "one_field"
+                        record {
+                            assign {
+                                name "label"
+                                name-expr {
+                                    name "input"
+                                }
+                            }
+                        }
+                    }
+                    assign {
+                        name "pair"
+                        record {
+                            assign {
+                                name "right"
+                                name-expr {
+                                    name "main_value"
+                                }
+                            }
+                            assign {
+                                name "left"
+                                name-expr {
+                                    name "other_value"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

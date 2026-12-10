@@ -1,0 +1,109 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    binary {
+                        operator "+"
+                        unary {
+                            operator "require"
+                            name-expr {
+                                name "value"
+                            }
+                        }
+                        name-expr {
+                            name "delta"
+                        }
+                    }
+                    unary {
+                        operator "require"
+                        group {
+                            body {
+                                binary {
+                                    operator "+"
+                                    name-expr {
+                                        name "value"
+                                    }
+                                    name-expr {
+                                        name "delta"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    exists {
+                        binary {
+                            operator "+"
+                            name-expr {
+                                name "left"
+                            }
+                            name-expr {
+                                name "right"
+                            }
+                        }
+                    }
+                    binary {
+                        operator "+"
+                        group {
+                            body {
+                                exists {
+                                    name-expr {
+                                        name "left"
+                                    }
+                                }
+                            }
+                        }
+                        name-expr {
+                            name "right"
+                        }
+                    }
+                    unary {
+                        operator "require"
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "owner"
+                        }
+                    }
+                    field {
+                        group {
+                            body {
+                                unary {
+                                    operator "require"
+                                    name-expr {
+                                        name "item"
+                                    }
+                                }
+                            }
+                        }
+                        name "owner"
+                    }
+                    unary {
+                        operator "not"
+                        unary {
+                            operator "require"
+                            unary {
+                                operator "-"
+                                name-expr {
+                                    name "count"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

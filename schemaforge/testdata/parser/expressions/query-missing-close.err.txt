@@ -1,0 +1,2 @@
+span 60..60
+cause expected a closing brace at end of input

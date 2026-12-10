@@ -1,0 +1,12 @@
+dialect 1;
+schema expressions;
+query probe() -> Collections {
+  {
+    literals = [0, "blue", true, false, none, input,],
+    empty_list = [],
+    one_list = [item,],
+    empty_record = {},
+    one_field = { label = input, },
+    pair = { right = main_value, left = other_value, },
+  }
+}

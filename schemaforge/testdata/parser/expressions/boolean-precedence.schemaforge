@@ -1,0 +1,10 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<bool> {
+  [
+    a or b and c,
+    a and b or c,
+    a and b == c,
+    a == b and c,
+  ]
+}

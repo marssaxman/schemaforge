@@ -1,0 +1,8 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<bool> {
+  [
+    from r in T select r.id == wanted,
+    (from r in T select r.id) == wanted,
+  ]
+}

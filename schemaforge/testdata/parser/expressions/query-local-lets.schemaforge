@@ -1,0 +1,7 @@
+dialect 1;
+schema expressions;
+query probe() -> i64 {
+  let base: i64 = 10;
+  let delta = 2;
+  base - delta
+}

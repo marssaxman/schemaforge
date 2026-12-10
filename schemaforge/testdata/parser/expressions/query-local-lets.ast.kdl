@@ -1,0 +1,39 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                named-type {
+                    name "i64"
+                }
+            }
+            body {
+                let {
+                    name "base"
+                    annotation {
+                        named-type {
+                            name "i64"
+                        }
+                    }
+                    integer "10"
+                }
+                let {
+                    name "delta"
+                    integer "2"
+                }
+                binary {
+                    operator "-"
+                    name-expr {
+                        name "base"
+                    }
+                    name-expr {
+                        name "delta"
+                    }
+                }
+            }
+        }
+    }
+}

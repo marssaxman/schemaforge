@@ -1,0 +1,2 @@
+span 62..66
+cause a pipeline used as a require operand needs parentheses

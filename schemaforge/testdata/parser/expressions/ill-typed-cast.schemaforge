@@ -1,0 +1,5 @@
+dialect 1;
+schema expressions;
+query probe() -> seq<u64> {
+  cast<seq<u64>>([1, 2])
+}

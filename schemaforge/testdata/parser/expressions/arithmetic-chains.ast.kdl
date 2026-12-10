@@ -1,0 +1,81 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    binary {
+                        operator "-"
+                        binary {
+                            operator "-"
+                            name-expr {
+                                name "a"
+                            }
+                            name-expr {
+                                name "b"
+                            }
+                        }
+                        name-expr {
+                            name "c"
+                        }
+                    }
+                    binary {
+                        operator "-"
+                        binary {
+                            operator "+"
+                            name-expr {
+                                name "a"
+                            }
+                            name-expr {
+                                name "b"
+                            }
+                        }
+                        name-expr {
+                            name "c"
+                        }
+                    }
+                    binary {
+                        operator "/"
+                        binary {
+                            operator "/"
+                            name-expr {
+                                name "a"
+                            }
+                            name-expr {
+                                name "b"
+                            }
+                        }
+                        name-expr {
+                            name "c"
+                        }
+                    }
+                    binary {
+                        operator "%"
+                        binary {
+                            operator "*"
+                            name-expr {
+                                name "a"
+                            }
+                            name-expr {
+                                name "b"
+                            }
+                        }
+                        name-expr {
+                            name "c"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

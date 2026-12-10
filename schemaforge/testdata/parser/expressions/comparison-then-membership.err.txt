@@ -1,0 +1,2 @@
+span 61..63
+cause comparison and membership operators cannot be chained

@@ -1,0 +1,3 @@
+dialect 1;
+schema expressions;
+query probe() -> i64 { from chosen in from r in T select r select chosen }

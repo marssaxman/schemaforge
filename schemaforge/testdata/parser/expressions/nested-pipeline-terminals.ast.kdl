@@ -1,0 +1,135 @@
+document {
+    dialect 1
+    schema {
+        name "expressions"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "Person"
+                    }
+                }
+            }
+            body {
+                list {
+                    pipeline {
+                        from {
+                            binding {
+                                name "p"
+                            }
+                            source {
+                                name-expr {
+                                    name "Person"
+                                }
+                            }
+                            where {
+                                exists {
+                                    pipeline {
+                                        from {
+                                            binding {
+                                                name "j"
+                                            }
+                                            source {
+                                                name-expr {
+                                                    name "Job"
+                                                }
+                                            }
+                                            where {
+                                                binary {
+                                                    operator "=="
+                                                    field {
+                                                        name-expr {
+                                                            name "j"
+                                                        }
+                                                        name "owner"
+                                                    }
+                                                    field {
+                                                        name-expr {
+                                                            name "p"
+                                                        }
+                                                        name "id"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        select {
+                                            name-expr {
+                                                name "j"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "p"
+                            }
+                        }
+                    }
+                    pipeline {
+                        from {
+                            binding {
+                                name "p"
+                            }
+                            source {
+                                name-expr {
+                                    name "Person"
+                                }
+                            }
+                            where {
+                                exists {
+                                    group {
+                                        body {
+                                            pipeline {
+                                                from {
+                                                    binding {
+                                                        name "j"
+                                                    }
+                                                    source {
+                                                        name-expr {
+                                                            name "Job"
+                                                        }
+                                                    }
+                                                    where {
+                                                        binary {
+                                                            operator "=="
+                                                            field {
+                                                                name-expr {
+                                                                    name "j"
+                                                                }
+                                                                name "owner"
+                                                            }
+                                                            field {
+                                                                name-expr {
+                                                                    name "p"
+                                                                }
+                                                                name "id"
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                select {
+                                                    name-expr {
+                                                        name "j"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "p"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
