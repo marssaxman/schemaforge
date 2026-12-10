@@ -53,6 +53,41 @@ Run the checker’s own focused tests with:
 python3 -B -m unittest discover -s schemaforge/testdata/parser -p test_check_grammar.py
 ```
 
+## Corpus validation and parser comparison
+
+Run the Rust corpus check from the repository root.
+
+```sh
+cargo test -p schemaforge --test parser_corpus -- --nocapture
+```
+
+The check inventories source and expectation files recursively and
+flags missing, duplicate, or orphaned expectations. It reads each
+source as bytes, checks diagnostic ranges against the input length, and
+uses the AST codec to validate canonical KDL. Run the independent grammar
+check above to verify the expected syntax outcomes against the EBNF.
+
+Set `SCHEMAFORGE_PARSER_FILTER` to select one or more families or fixture
+paths for validation. Paths are relative to this directory, and multiple
+selectors are comma-separated.
+
+```sh
+SCHEMAFORGE_PARSER_FILTER=expressions cargo test -p schemaforge --test parser_corpus validate_parser_corpus -- --nocapture
+```
+
+The [comparison helper](../../tests/support/parser_corpus.rs) uses the
+same inventory and accepts a parser adapter. The adapter receives
+the fixture path and original bytes, and returns an AST or a diagnostic
+with a cause and byte range. The comparison removes AST span properties
+before checking the canonical KDL. For errors it compares the cause
+summary and byte range. Mismatches are printed as line diffs in fixture
+path order.
+
+The People parser test can pass selected families or individual fixture
+paths to `load_fixtures`. An empty selector list runs the full corpus.
+The existing harness tests exercise comparison with known adapter
+results while the production parser is being built.
+
 ## Source bytes and tokens
 
 Case names in this table are under [`source/`](source/).
@@ -151,18 +186,18 @@ appear in source order as `where`, `order by`, then `limit`.
 
 | Filename prefix | Production and checked shape |
 | --- | --- |
-| `from-{bare,bound}-` | `from_pipeline` in a query result with a `select` projection |
+| `from-{bare,bound}-` | `from_pipeline` in a query result with a `select` projection, with and without a `row_binding` |
 | `bulk-{bare,bound}-` | Bulk `insert_stmt` with a `from_pipeline` followed by `values` and a record |
-| `update-{bare,bound}-` | `update_stmt` with an edit target and a `set` list |
-| `delete-{bare,bound}-` | `delete_stmt` with an edit target |
+| `update-{bare,bound}-` | `update_stmt` with an `edit_target` and a `set` list |
+| `delete-{bare,bound}-` | `delete_stmt` with an `edit_target` |
 
 The companion matrices share scripts across closely related forms.
 
 | Filename suffix | Coverage |
 | --- | --- |
-| `-directions` | For each of the four productions and both target forms, one key with `asc` or `desc`, all four ordered two-key direction pairs, and a mixed three-key example. The clause-presence matrix supplies an undirected single key. |
-| `-terminals` | For both `from` forms, `select` alone and with each cardinality, `first`, or `last`. `take` alone and with each cardinality. `exists`, `count`, and terminal `insert` each have their own subtree. A bare `take` source exercises syntax that fails static validation. |
-| `-cardinalities` | For `update` and `delete` with either target form, the absent qualifier and each of `maybe_one`, `just_one`, and `at_least_one` precede the same selection clauses. The `just_one` update also pins a two-assignment list. |
+| `-directions` | For each of the four productions and both target forms, one key with each `sort_direction` (`asc` or `desc`), all four ordered two-key direction pairs, and a mixed three-key example. The clause-presence matrix supplies an undirected single key. |
+| `-terminals` | Both `from` forms exercise every `pipeline_terminal`. `select` appears alone and with each cardinality, `first`, or `last`. `take` appears alone and with each cardinality. `exists`, `count`, and terminal `insert` each have their own subtree. A bare `take` source exercises syntax that fails static validation. |
+| `-cardinalities` | For `update` and `delete` with either target form, the absent qualifier and each `cardinality` (`maybe_one`, `just_one`, and `at_least_one`) precede the same selection clauses. The `just_one` update also pins a two-assignment list. |
 
 ### Focused cases
 
