@@ -165,9 +165,8 @@ argument passing and returns.
 Ordinary values can be reused. Reading a field, selecting a stored opaque
 value, subscripting a sequence, passing an argument, inserting a value and
 returning a result all leave other bindings usable. This applies recursively
-to records, optionals, sequences and rows. A host may implement a large
-opaque value as a copiable owning handle. Copying the handle need not copy
-the underlying resource. Cleanup follows the host value's lifetime.
+to records, optionals, sequences and rows. The binding defines how opaque
+values are copied and how any resources they carry are managed.
 
 ### Value type definitions
 
@@ -1284,11 +1283,7 @@ signature is independent of whether its current body can fail. Rust uses
 empty success value. A lookup can succeed with absence.
 
 Every query returns a value. Returned values follow the
-[host value isolation rules](#host-value-isolation). In the
-[LevelDB case](case-studies/leveldb.md), a lookup through a released pin
-misses and a previously returned payload handle remains usable after pin
-release and store destruction. A host that wants cleanup at a particular
-step must release all its owning handles at that step.
+[host value isolation rules](#host-value-isolation).
 
 An ordinary error contains only its built-in diagnostic. Callers retain
 inputs needed for retry. The diagnostic identifies the failing check and
@@ -1323,6 +1318,35 @@ violates two unique keys may report either.
 Allocation, stack exhaustion and host resource cleanup failures follow the binding and
 runtime. Any failure exposed as an ordinary Schemaforge error must honor
 the whole-call rollback and diagnostic contract.
+
+## Portability rationale for host bindings
+
+A VFS caller can choose how to normalize paths before passing them to
+the store. If it supplies `é` as U+00E9 and as U+0065 followed by U+0301,
+the two spellings have distinct UTF-8 bytes and form distinct keys.
+Normalizing on entry would merge them. Replacing malformed UTF-8 can
+also merge keys, such as when the single bytes `FF` and `FE` each become
+U+FFFD. A Unicode-native binding can expose byte-backed `text` and make
+conversion to and from native strings explicit.
+[Text semantics](#types-and-values) · [VFS case](case-studies/vfs.md)
+
+A VFS caller can keep a batch returned by `drain` and process it after
+the store is edited or destroyed. A borrowed view into a mutable store
+buffer ties the batch to that buffer's contents and lifetime. A binding
+can return an owned sequence or a view that keeps immutable backing
+storage alive. Copying uses memory and time, while sharing can keep old
+buffers alive until the last result releases them. A manually managed
+binding needs a way for the caller to release that storage.
+[Host value isolation](#host-value-isolation) · [VFS drain case](case-studies/vfs.md)
+
+After a successful LevelDB `release`, a lookup through that pin misses.
+A payload value returned earlier remains usable. The host binding
+determines what copying the payload does and when its resource is cleaned
+up. A shared owning handle is one possible representation. In a
+garbage-collected binding, cleanup may happen later than the logical pin
+release. Tying destruction to pin release could invalidate a payload
+value the caller still holds.
+[LevelDB case](case-studies/leveldb.md)
 
 ## Worked example
 
