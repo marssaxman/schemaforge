@@ -80,21 +80,24 @@ In the EBNF, quoted strings are literal tokens, commas concatenate,
 repetition. The lexical terminals are `identifier`, `integer` and `string`.
 
 ```ebnf
-document       = dialect_header, "schema", identifier, ";", { declaration } ;
+document       = dialect_header, schema_decl ;
 dialect_header = "dialect", "1", ";" ;
+schema_decl    = "schema", identifier, ";", { declaration } ;
 declaration    = type_decl | opaque_decl | table_decl | query_decl | proc_decl ;
 
 type_decl      = "type", identifier, "=", type, ";" ;
 opaque_decl    = "opaque", identifier, ";" ;
 table_decl     = "table", identifier, "{",
                  [ table_member, { ",", table_member }, [ "," ] ], "}" ;
-table_member   = identifier, ":", type
-               | "identity", identifier
-               | "unique", "(", identifier_list, ")" ;
+table_member   = field_decl | identity_decl | unique_decl ;
+field_decl     = identifier, ":", type ;
+identity_decl  = "identity", identifier ;
+unique_decl    = "unique", "(", identifier_list, ")" ;
 
-query_decl     = "query", identifier, parameters, "->", type,
+query_decl     = "query", identifier, parameters, return_clause,
                  "{", expression_body, "}" ;
-proc_decl      = "proc", identifier, parameters, [ "->", type ], block ;
+proc_decl      = "proc", identifier, parameters, [ return_clause ], block ;
+return_clause  = "->", type ;
 parameters     = "(", [ parameter, { ",", parameter }, [ "," ] ], ")" ;
 parameter      = identifier, ":", type ;
 type           = identifier
