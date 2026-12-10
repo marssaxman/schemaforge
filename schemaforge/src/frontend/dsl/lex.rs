@@ -48,34 +48,58 @@ pub(super) enum Kind {
     #[token("none")]
     None,
 
-    // Keep these words reserved as their productions are added.
     #[token("assert")]
+    Assert,
     #[token("if")]
+    If,
     #[token("else")]
+    Else,
     #[token("then")]
+    Then,
     #[token("update")]
+    Update,
     #[token("set")]
+    Set,
     #[token("delete")]
+    Delete,
     #[token("values")]
+    Values,
     #[token("where")]
+    Where,
     #[token("limit")]
+    Limit,
     #[token("take")]
+    Take,
     #[token("exists")]
+    Exists,
     #[token("order")]
+    Order,
     #[token("by")]
+    By,
     #[token("asc")]
+    Asc,
     #[token("desc")]
+    Desc,
     #[token("maybe_one")]
+    MaybeOne,
     #[token("just_one")]
+    JustOne,
     #[token("at_least_one")]
+    AtLeastOne,
     #[token("first")]
+    First,
     #[token("last")]
+    Last,
     #[token("or")]
+    Or,
     #[token("and")]
+    And,
     #[token("not")]
+    Not,
     #[token("require")]
+    Require,
     #[token("cast")]
-    Reserved,
+    Cast,
 
     #[token("_", priority = 4)]
     Underscore,
@@ -120,13 +144,19 @@ pub(super) enum Kind {
     #[token("-")]
     Minus,
     #[token("+")]
+    Plus,
     #[token("*")]
+    Star,
     #[token("/")]
+    Slash,
     #[token("%")]
+    Percent,
     #[token("==")]
+    EqualEqual,
     #[token("!=")]
+    NotEqual,
     #[token("<=")]
-    Operator,
+    LessEqual,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

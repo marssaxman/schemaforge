@@ -1,6 +1,12 @@
 //! Parser for Schemaforge source.
 
+mod expressions;
 mod lex;
+mod pipelines;
+mod statements;
+
+#[cfg(test)]
+mod conformance;
 
 use crate::ir::ast::*;
 use lex::{lex, Kind, Token};
@@ -46,14 +52,7 @@ pub fn format_parse_error(source: &str, error: &ParseError) -> String {
 
 /// Parse a schema from its original source bytes.
 pub fn parse_file(source: impl AsRef<[u8]>) -> Result<Document, ParseError> {
-    let source = decode_utf8(source.as_ref())?;
-    let tokens = lex(source)?;
-    Parser {
-        source,
-        tokens: tokens.into_iter(),
-        previous_end: 0,
-    }
-    .document()
+    Parser::new(source.as_ref())?.document()
 }
 
 pub(crate) fn decode_utf8(source: &[u8]) -> Result<&str, ParseError> {
@@ -75,7 +74,16 @@ struct Parser<'src> {
     previous_end: usize,
 }
 
-impl Parser<'_> {
+impl<'src> Parser<'src> {
+    fn new(source: &'src [u8]) -> Result<Self, ParseError> {
+        let source = decode_utf8(source)?;
+        Ok(Self {
+            source,
+            tokens: lex(source)?.into_iter(),
+            previous_end: 0,
+        })
+    }
+
     fn document(mut self) -> Result<Document, ParseError> {
         let dialect_span = self.dialect_header()?;
         let start = self.position();
@@ -176,6 +184,7 @@ impl Parser<'_> {
         )?;
         let members = self.comma_list(
             &Kind::CloseBrace,
+            "a table member or the closing brace",
             "expected a comma or closing brace after the table member",
             Self::table_member,
         )?;
@@ -190,7 +199,13 @@ impl Parser<'_> {
     fn table_member(&mut self) -> Result<TableMember, ParseError> {
         let start = self.position();
         let kind = if self.eat(&Kind::Identity) {
-            TableMemberKind::Identity(self.name("expected an identity name")?)
+            let name = self.name("expected an identity name")?;
+            if self.at(&Kind::Colon) {
+                return Err(self.error(
+                    "expected a comma or closing brace after the identity name",
+                ));
+            }
+            TableMemberKind::Identity(name)
         } else if self.eat(&Kind::Unique) {
             self.expect(
                 &Kind::OpenParen,
@@ -203,6 +218,7 @@ impl Parser<'_> {
             }
             TableMemberKind::Unique(self.comma_list(
                 &Kind::CloseParen,
+                "a unique field name or closing parenthesis",
                 "expected a comma or closing parenthesis after the unique field name",
                 |parser| parser.name("expected a unique field name"),
             )?)
@@ -269,6 +285,7 @@ impl Parser<'_> {
         )?;
         self.comma_list(
             &Kind::CloseParen,
+            "a parameter or closing parenthesis",
             "expected a comma or closing parenthesis after the parameter",
             Self::typed_name,
         )
@@ -334,6 +351,7 @@ impl Parser<'_> {
                 }
                 TypeKind::Enum(self.comma_list(
                     &Kind::CloseParen,
+                    "an enum member or closing parenthesis",
                     "expected a comma or closing parenthesis after the enum member",
                     |parser| parser.name("expected an enum member"),
                 )?)
@@ -342,6 +360,7 @@ impl Parser<'_> {
                 self.bump();
                 TypeKind::Record(self.comma_list(
                     &Kind::CloseBrace,
+                    "a record field or closing brace",
                     "expected a comma or closing brace after the record field",
                     Self::typed_name,
                 )?)
@@ -374,56 +393,6 @@ impl Parser<'_> {
         }
         self.expect(&Kind::Greater, expected)?;
         Ok(())
-    }
-
-    fn block(&mut self) -> Result<Block, ParseError> {
-        let start = self
-            .expect(
-                &Kind::OpenBrace,
-                "expected an opening brace for the proc block",
-            )?
-            .span
-            .start;
-        let mut statements = Vec::new();
-        while !self.eat(&Kind::CloseBrace) {
-            if self.peek().is_none() {
-                return Err(
-                    self.error("expected a closing brace at end of input")
-                );
-            }
-            statements.push(self.statement()?);
-        }
-        Ok(self.spanned(start, statements))
-    }
-
-    fn statement(&mut self) -> Result<Stmt, ParseError> {
-        let start = self.position();
-        let kind = match self.peek().map(|token| &token.kind) {
-            Some(Kind::Let) => StmtKind::Let(self.let_binding()?.value),
-            Some(Kind::Insert) => {
-                let value = self.insert()?;
-                self.expect(
-                    &Kind::Semicolon,
-                    "expected a semicolon after insert",
-                )?;
-                StmtKind::Insert(value)
-            }
-            Some(Kind::Return) => {
-                self.bump();
-                if self.eat(&Kind::Semicolon) {
-                    StmtKind::Return(None)
-                } else {
-                    let value = self.expression()?;
-                    self.expect(
-                        &Kind::Semicolon,
-                        "expected a semicolon after return",
-                    )?;
-                    StmtKind::Return(Some(value))
-                }
-            }
-            _ => return Err(self.error("expected a statement")),
-        };
-        Ok(self.spanned(start, kind))
     }
 
     fn let_binding(&mut self) -> Result<LetBinding, ParseError> {
@@ -473,163 +442,32 @@ impl Parser<'_> {
         if self.at(&Kind::Semicolon) {
             return Err(self.error(extra_semicolon));
         }
+        if close == &Kind::CloseBrace && self.peek().is_none() {
+            return Err(self.error("expected a closing brace at end of input"));
+        }
         self.expect(close, expected_close)?;
         Ok(body)
-    }
-
-    fn expression(&mut self) -> Result<Expr, ParseError> {
-        let start = self.position();
-        if self.at(&Kind::Insert) {
-            let insert = self.insert()?;
-            return Ok(self.spanned(start, ExprKind::Insert(insert)));
-        }
-        if self.at(&Kind::From) {
-            let pipeline = self.pipeline()?;
-            return Ok(
-                self.spanned(start, ExprKind::Pipeline(Box::new(pipeline)))
-            );
-        }
-        self.postfix()
-    }
-
-    fn insert(&mut self) -> Result<Insert, ParseError> {
-        self.expect(&Kind::Insert, "expected insert")?;
-        let table = self.name("expected an insert destination table name")?;
-        let value = Box::new(self.expression()?);
-        Ok(Insert { table, value })
-    }
-
-    fn pipeline(&mut self) -> Result<Pipeline, ParseError> {
-        let start = self.expect(&Kind::From, "expected from")?.span.start;
-        let binding = if self.at(&Kind::Identifier)
-            && self
-                .tokens
-                .as_slice()
-                .get(1)
-                .is_some_and(|token| token.kind == Kind::In)
-        {
-            let name = self.name("expected a row binding name")?;
-            self.expect(&Kind::In, "expected in after the row binding")?;
-            Some(name)
-        } else {
-            None
-        };
-        let source = self.postfix()?;
-        let from = self.spanned(
-            start,
-            FromPipelineData {
-                binding,
-                source,
-                selection: Selection::default(),
-            },
-        );
-        let select = self.expect(
-            &Kind::Select,
-            "expected select after the pipeline source",
-        )?;
-        let value = self.expression()?;
-        let terminal = self.spanned(
-            select.span.start,
-            TerminalKind::Select { mode: None, value },
-        );
-        Ok(Pipeline { from, terminal })
-    }
-
-    fn postfix(&mut self) -> Result<Expr, ParseError> {
-        let start = self.position();
-        let mut value = self.primary()?;
-        loop {
-            let kind = if self.eat(&Kind::Dot) {
-                let name = self.name("expected a field name after .")?;
-                ExprKind::Field {
-                    base: Box::new(value),
-                    name,
-                }
-            } else if self.eat(&Kind::OpenParen) {
-                let arguments = self.comma_list(
-                    &Kind::CloseParen,
-                    "expected a comma or closing parenthesis after the call argument",
-                    Self::expression,
-                )?;
-                ExprKind::Call {
-                    callee: Box::new(value),
-                    arguments,
-                }
-            } else if self.eat(&Kind::OpenBracket) {
-                let index = Box::new(self.expression()?);
-                self.expect(
-                    &Kind::CloseBracket,
-                    "expected a closing bracket after the index",
-                )?;
-                ExprKind::Index {
-                    base: Box::new(value),
-                    index,
-                }
-            } else {
-                return Ok(value);
-            };
-            value = self.spanned(start, kind);
-        }
-    }
-
-    fn primary(&mut self) -> Result<Expr, ParseError> {
-        let token = self
-            .bump()
-            .ok_or_else(|| self.error("expected an expression"))?;
-        let start = token.span.start;
-        let kind = match token.kind {
-            Kind::Identifier => ExprKind::Name(self.name_token(token.span)),
-            Kind::Integer => {
-                ExprKind::Integer(self.source[token.span].replace('_', ""))
-            }
-            Kind::Text(value) => ExprKind::Text(value),
-            Kind::True => ExprKind::Bool(true),
-            Kind::False => ExprKind::Bool(false),
-            Kind::None => ExprKind::None,
-            Kind::OpenBrace => ExprKind::Record(self.comma_list(
-                &Kind::CloseBrace,
-                "expected a comma or closing brace after the record field",
-                Self::record_field,
-            )?),
-            Kind::OpenBracket => ExprKind::List(self.comma_list(
-                &Kind::CloseBracket,
-                "expected a comma or closing bracket after the list element",
-                Self::expression,
-            )?),
-            Kind::OpenParen => {
-                ExprKind::Group(Box::new(self.expression_body(
-                    &Kind::CloseParen,
-                    "expected a result expression inside the parentheses",
-                    "unexpected semicolon after the grouped result expression",
-                    "expected a closing parenthesis for the expression body",
-                )?))
-            }
-            _ => {
-                return Err(ParseError::new(
-                    "expected an expression",
-                    token.span,
-                ))
-            }
-        };
-        Ok(self.spanned(start, kind))
-    }
-
-    fn record_field(&mut self) -> Result<Assignment, ParseError> {
-        let start = self.position();
-        let field = self.name("expected a record field name")?;
-        self.expect(&Kind::Equals, "expected = after the record field name")?;
-        let value = self.expression()?;
-        Ok(self.spanned(start, AssignmentData { field, value }))
     }
 
     fn comma_list<T>(
         &mut self,
         close: &Kind,
+        expected_item: &str,
         separator: &str,
         mut item: impl FnMut(&mut Self) -> Result<T, ParseError>,
     ) -> Result<Vec<T>, ParseError> {
         let mut items = Vec::new();
         while !self.eat(close) {
+            if self.at(&Kind::Comma) {
+                let comma = if items.is_empty() {
+                    "a comma"
+                } else {
+                    "another comma"
+                };
+                return Err(self.error(format!(
+                    "expected {expected_item}, found {comma}"
+                )));
+            }
             items.push(item(self)?);
             if self.eat(close) {
                 break;

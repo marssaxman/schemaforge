@@ -83,10 +83,10 @@ before checking the canonical KDL. For errors it compares the cause
 summary and byte range. Mismatches are printed as line diffs in fixture
 path order.
 
-The People parser test can pass selected families or individual fixture
-paths to `load_fixtures`. An empty selector list runs the full corpus.
-The existing harness tests exercise comparison with known adapter
-results while the production parser is being built.
+The production parser test compares every fixture in the corpus. The
+test-owned People schema has a separate AST check. Rust unit tests also
+run the shared grammar probes and smoke-test the public examples and
+complete schema snippets in the docs.
 
 ## Source bytes and tokens
 
