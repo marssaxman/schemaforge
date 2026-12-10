@@ -6,7 +6,9 @@ use std::path::Path;
 use parser_corpus::{
     compare_fixtures, fixture_root, load_fixtures, Diagnostic,
 };
+use schemaforge::frontend;
 use schemaforge::ir::ast::{Document, Schema, Spanned};
+use schemaforge::Error;
 
 #[test]
 fn validate_parser_corpus() {
@@ -19,6 +21,95 @@ fn validate_parser_corpus() {
     let fixtures = load_fixtures(&fixture_root(), &selectors)
         .unwrap_or_else(|error| panic!("{error}"));
     println!("Validated {} parser fixture pairs", fixtures.len());
+}
+
+#[test]
+fn people_schema_matches_its_ast_golden() {
+    let people = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../schemaforge-cli/tests/fixtures/end-to-end/people");
+    let fixtures = load_fixtures(&people, &["schema.schemaforge"]).unwrap();
+    compare_fixtures(&fixtures, parse_source_fixture)
+        .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
+fn people_parser_slice_matches_preexisting_goldens() {
+    let fixtures = load_fixtures(
+        &fixture_root(),
+        &[
+            "headers",
+            "declarations/duplicate-names.schemaforge",
+            "declarations/operation-signatures.schemaforge",
+            "declarations/table-members.schemaforge",
+            "declarations/table-extra-semicolon.schemaforge",
+            "declarations/table-missing-comma.schemaforge",
+            "declarations/empty-unique.schemaforge",
+            "declarations/opaque-missing-semicolon.schemaforge",
+            "declarations/proc-missing-result-type.schemaforge",
+            "declarations/query-missing-result.schemaforge",
+            "declarations/split-return-arrow.schemaforge",
+            "source/ascii-whitespace-crlf.schemaforge",
+            "source/invalid-utf8-in-comment.schemaforge",
+            "source/truncated-utf8-at-eof.schemaforge",
+            "source/utf8-bom.schemaforge",
+            "source/lone-cr.schemaforge",
+            "source/form-feed.schemaforge",
+            "source/vertical-tab.schemaforge",
+            "source/non-ascii-space.schemaforge",
+            "source/non-ascii-identifier.schemaforge",
+            "source/reserved-keyword.schemaforge",
+            "source/reserved-underscore.schemaforge",
+            "source/identifier-leading-digit.schemaforge",
+            "source/utf8-and-escapes.schemaforge",
+            "source/unknown-string-escape.schemaforge",
+            "source/octal-looking-escape.schemaforge",
+            "source/newline-in-string.schemaforge",
+            "source/unterminated-string.schemaforge",
+            "source/leading-zero.schemaforge",
+            "source/underscored-leading-zero.schemaforge",
+            "source/type-close-before-equals.schemaforge",
+            "source/type-close-joins-equals.schemaforge",
+            "types/type-forms.schemaforge",
+            "types/empty-optional.schemaforge",
+            "types/empty-enum.schemaforge",
+            "types/ref-requires-name.schemaforge",
+            "types/nested-missing-close.schemaforge",
+            "types/seq-trailing-comma.schemaforge",
+            "expressions/call-argument-lists.schemaforge",
+            "expressions/collection-literals.schemaforge",
+            "expressions/empty-query-body.schemaforge",
+            "expressions/query-result-semicolon.schemaforge",
+            "expressions/query-let-missing-annotation-type.schemaforge",
+            "expressions/pipeline-arguments-and-sources.schemaforge",
+            "pipelines/empty-insert-record.schemaforge",
+            "pipelines/insert-operands.schemaforge",
+            "pipelines/matrix/from-bare-none.schemaforge",
+            "pipelines/matrix/from-bound-none.schemaforge",
+        ],
+    )
+    .unwrap();
+    compare_fixtures(&fixtures, parse_source_fixture)
+        .unwrap_or_else(|error| panic!("{error}"));
+    println!(
+        "Compared {} parser fixtures against the People frontend slice",
+        fixtures.len()
+    );
+}
+
+fn parse_source_fixture(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<Document, Diagnostic> {
+    match frontend::parse_ast_for_path(path, bytes) {
+        Ok(tree) => Ok(tree),
+        Err(Error::SourceParse(error)) => Err(Diagnostic {
+            span: error.span,
+            cause: error.message,
+        }),
+        Err(error) => {
+            panic!("unexpected frontend error for {}: {error}", path.display())
+        }
+    }
 }
 
 #[test]

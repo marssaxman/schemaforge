@@ -1,17 +1,35 @@
+mod diagnostic;
 pub mod dsl;
+pub mod prototype;
 
 use crate::error::Error;
-use crate::ir::ast::prototype::{self, AstSchema};
+use crate::ir::ast::{self, Document};
 use std::path::Path;
 
+/// Parse a Schemaforge source file or a serialized syntax tree.
+///
+/// Source inputs use the original bytes so encoding diagnostics retain their
+/// offsets even when the input cannot be decoded.
 pub fn parse_ast_for_path(
     path: &Path,
-    source: &str,
-) -> Result<AstSchema, Error> {
+    source: impl AsRef<[u8]>,
+) -> Result<Document, Error> {
+    let source = source.as_ref();
+    match input_format(path)? {
+        InputFormat::Kdl => ast::parse_kdl(dsl::decode_utf8(source)?),
+        InputFormat::Source => Ok(dsl::parse_file(source)?),
+    }
+}
+
+enum InputFormat {
+    Kdl,
+    Source,
+}
+
+fn input_format(path: &Path) -> Result<InputFormat, Error> {
     match path.extension().and_then(|ext| ext.to_str()) {
-        Some("kdl") => prototype::parse_kdl(source),
-        Some("sf") | Some("schemaforge") => dsl::parse_file(source)
-            .map_err(|err| Error::Parse(dsl::format_parse_error(source, &err))),
+        Some("kdl") => Ok(InputFormat::Kdl),
+        Some("sf") | Some("schemaforge") => Ok(InputFormat::Source),
         Some(ext) => Err(Error::Parse(format!(
             "unsupported input extension '.{}' (expected .kdl, .sf, or .schemaforge)",
             ext

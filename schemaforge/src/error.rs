@@ -4,6 +4,8 @@ use thiserror::Error;
 pub enum Error {
     #[error("parse error: {0}")]
     Parse(String),
+    #[error("parse error: {0}")]
+    SourceParse(#[from] crate::frontend::dsl::ParseError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("pass error: {0}")]

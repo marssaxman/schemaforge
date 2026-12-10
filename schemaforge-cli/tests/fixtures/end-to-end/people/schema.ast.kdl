@@ -1,0 +1,146 @@
+document {
+    dialect 1
+    schema {
+        name "people_demo"
+        type {
+            name "PersonSummary"
+            record-type {
+                field {
+                    name "name"
+                    named-type {
+                        name "text"
+                    }
+                }
+                field {
+                    name "id"
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+        }
+        table {
+            name "people"
+            field {
+                name "id"
+                named-type {
+                    name "i64"
+                }
+            }
+            field {
+                name "name"
+                named-type {
+                    name "text"
+                }
+            }
+            field {
+                name "age"
+                named-type {
+                    name "i64"
+                }
+            }
+        }
+        proc {
+            name "insert_person"
+            parameters {
+                parameter {
+                    name "id"
+                    named-type {
+                        name "i64"
+                    }
+                }
+                parameter {
+                    name "name"
+                    named-type {
+                        name "text"
+                    }
+                }
+                parameter {
+                    name "age"
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            block {
+                insert {
+                    name "people"
+                    record {
+                        assign {
+                            name "id"
+                            name-expr {
+                                name "id"
+                            }
+                        }
+                        assign {
+                            name "name"
+                            name-expr {
+                                name "name"
+                            }
+                        }
+                        assign {
+                            name "age"
+                            name-expr {
+                                name "age"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        query {
+            name "list_names_and_ids"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "PersonSummary"
+                    }
+                }
+            }
+            body {
+                pipeline {
+                    from {
+                        binding {
+                            name "person"
+                        }
+                        source {
+                            name-expr {
+                                name "people"
+                            }
+                        }
+                    }
+                    select {
+                        call {
+                            name-expr {
+                                name "PersonSummary"
+                            }
+                            arguments {
+                                record {
+                                    assign {
+                                        name "name"
+                                        field {
+                                            name-expr {
+                                                name "person"
+                                            }
+                                            name "name"
+                                        }
+                                    }
+                                    assign {
+                                        name "id"
+                                        field {
+                                            name-expr {
+                                                name "person"
+                                            }
+                                            name "id"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
