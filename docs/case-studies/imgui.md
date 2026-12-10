@@ -18,7 +18,7 @@ applies all edits in one proc. Tickets order selected assets and are
 internal to the example. The host observes membership and can count the
 elements of `selection_order()`. Range expansion is a host convenience.
 The datastore owns the ordering guarantee for the whole batch.
-[Example source](../../examples/imgui.sf)
+[Example source](../../examples/imgui.schemaforge)
 
 | Operation, in order | Observation with order preservation enabled |
 | --- | --- |

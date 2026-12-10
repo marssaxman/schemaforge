@@ -19,7 +19,7 @@ rank is in range. The update requires a match for each entry, so with
 the count check every current entry has exactly one assignment. The
 unique rank constraint completes the permutation check. The exercise is
 maintaining those two dense orders when the visible queue is edited.
-[Example source](../../examples/mpd.sf)
+[Example source](../../examples/mpd.schemaforge)
 
 | Operation, in order | Expected observation |
 | --- | --- |

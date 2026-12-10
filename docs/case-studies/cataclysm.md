@@ -15,7 +15,7 @@ is added. `Occupant` maps the absolute square `(x, y, z)` to a live tracked
 monster. `swap` changes both squares in one update, leaving the roster
 numbers alone. `remove` removes the occupancy and roster rows, then shifts
 later roster numbers down. The walkthrough covers ordinary live monsters.
-[Example source](../../examples/cataclysm.sf)
+[Example source](../../examples/cataclysm.schemaforge)
 
 | Operation, in order | Observation |
 | --- | --- |

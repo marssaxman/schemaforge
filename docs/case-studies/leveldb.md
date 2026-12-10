@@ -29,7 +29,7 @@ counts. This is an explicit adaptation of the upstream API.
 
 The recorded trace uses one key and needs no eviction policy. Capacity and
 eviction order are outside this candidate's scope.
-[Example source](../../examples/leveldb.sf)
+[Example source](../../examples/leveldb.schemaforge)
 
 | Operation, in order, with positive capacity and room for one entry | Expected observation |
 | --- | --- |

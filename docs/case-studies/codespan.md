@@ -22,7 +22,7 @@ at or below b. `line_range` returns an `optional<ByteRange>` with the
 line's start and its successor's start, or the source byte length as the
 final end. An invalid line ordinal gives `none`. A valid empty range gives
 a present result with equal endpoints.
-[Example source](../../examples/codespan.sf)
+[Example source](../../examples/codespan.schemaforge)
 
 The demo accepts references issued by the same store, which keeps every
 file it has added. A host that exposes numeric IDs can report a missing

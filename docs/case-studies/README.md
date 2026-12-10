@@ -3,13 +3,13 @@
 Each link opens a workload with its upstream implementation, a small logical
 schema, and a sequence of calls with expected answers. The schemas are design
 sketches. The traces use invented data and describe observations you can
-replay against a proposed API. [people.sf](../../examples/people.sf) is
+replay against a proposed API. [people.schemaforge](../../examples/people.schemaforge) is
 an additional small example of the v1 draft.
 
 The host creates a store from a schema and runs its queries and procs on
 that store. Each store holds the data for one instance of the schema.
 
-Each study also has a same-named `.sf` candidate in the examples directory.
+Each study also has a same-named `.schemaforge` candidate in the examples directory.
 These files contain candidate operations for the recorded traces. Their
 semantic contracts and acceptance observations are still under review.
 They are inputs for language design and future compiler tests. The
@@ -22,16 +22,16 @@ they exercise the behavior.
 
 | Workload | Operation to try in a design review | Contract it exercises |
 | --- | --- | --- |
-| [Cataclysm creature tracker](cataclysm.md) · [schema](../../examples/cataclysm.sf) · C++ | Swap the occupants of two occupied squares | Uniqueness across a multi-row edit, temporary IDs |
-| [codespan-reporting source lines](codespan.md) · [schema](../../examples/codespan.sf) · Rust | Find the line containing an offset at end of file | Ordered lookup within a parent, empty ranges |
-| [Cargo resolved dependencies](cargo.md) · [schema](../../examples/cargo.sf) · Rust | Ask why one package depends on another | Grouped results, multiple declarations per pair, alternate views |
-| [Dear ImGui selection](imgui.md) · [schema](../../examples/imgui.sf) · C++ | Select a range, reorder the view, then deselect one item | View positions, persistent IDs, ordered batch effects |
-| [rust-analyzer VFS](vfs.md) · [schema](../../examples/vfs.sf) · Rust | Delete and recreate a file between drains | Identity across absence, coalesced changes, ordered drains |
-| [ripgrep ignore rules](ripgrep.md) · [schema](../../examples/ripgrep.sf) · Rust | Explain which of several matching rules wins | Precedence, host predicates, provenance |
-| [Music Player Daemon queue](mpd.md) · [schema](../../examples/mpd.sf) · C++ | Move one of two copies of the same song | Occurrence identity and independent permutations |
-| [libtorrent piece availability](libtorrent.md) · [schema](../../examples/libtorrent.sf) · C++ | Withdraw one piece from a peer that had every piece | Bulk changes, zero counts, compressed aggregates |
-| [Ninja pools](ninja.md) · [schema](../../examples/ninja.sf) · C++ | Finish a failed job while another waits for its slot | Ordered admission, reservation lifetime, aggregate bounds |
-| [LevelDB cache](leveldb.md) · [schema](../../examples/leveldb.sf) · C++ | Replace a key while a reader holds the old entry | Membership, handle lifetime, delayed destruction |
+| [Cataclysm creature tracker](cataclysm.md) · [schema](../../examples/cataclysm.schemaforge) · C++ | Swap the occupants of two occupied squares | Uniqueness across a multi-row edit, temporary IDs |
+| [codespan-reporting source lines](codespan.md) · [schema](../../examples/codespan.schemaforge) · Rust | Find the line containing an offset at end of file | Ordered lookup within a parent, empty ranges |
+| [Cargo resolved dependencies](cargo.md) · [schema](../../examples/cargo.schemaforge) · Rust | Ask why one package depends on another | Grouped results, multiple declarations per pair, alternate views |
+| [Dear ImGui selection](imgui.md) · [schema](../../examples/imgui.schemaforge) · C++ | Select a range, reorder the view, then deselect one item | View positions, persistent IDs, ordered batch effects |
+| [rust-analyzer VFS](vfs.md) · [schema](../../examples/vfs.schemaforge) · Rust | Delete and recreate a file between drains | Identity across absence, coalesced changes, ordered drains |
+| [ripgrep ignore rules](ripgrep.md) · [schema](../../examples/ripgrep.schemaforge) · Rust | Explain which of several matching rules wins | Precedence, host predicates, provenance |
+| [Music Player Daemon queue](mpd.md) · [schema](../../examples/mpd.schemaforge) · C++ | Move one of two copies of the same song | Occurrence identity and independent permutations |
+| [libtorrent piece availability](libtorrent.md) · [schema](../../examples/libtorrent.schemaforge) · C++ | Withdraw one piece from a peer that had every piece | Bulk changes, zero counts, compressed aggregates |
+| [Ninja pools](ninja.md) · [schema](../../examples/ninja.schemaforge) · C++ | Finish a failed job while another waits for its slot | Ordered admission, reservation lifetime, aggregate bounds |
+| [LevelDB cache](leveldb.md) · [schema](../../examples/leveldb.schemaforge) · C++ | Replace a key while a reader holds the old entry | Membership, handle lifetime, delayed destruction |
 
 ## Design decisions these cases can settle
 

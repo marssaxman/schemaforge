@@ -18,7 +18,7 @@ has unique numbers and `Has` has unique `(peer, piece)` pairs. The host
 supplies valid transitions for the main trace. The schema relies on the
 host for piece-number validity, so these numeric fields need no generated
 identities or reference constraints for this trace.
-[Example source](../../examples/libtorrent.sf)
+[Example source](../../examples/libtorrent.schemaforge)
 
 `availability()` returns one `u64` count for each registered piece in
 ascending piece-number order. The outer query visits every `Piece`, and

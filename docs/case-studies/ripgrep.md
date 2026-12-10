@@ -22,7 +22,7 @@ flag. The projection builds a `RuleInfo({ ... })` value explicitly.
 A present result with `whitelist = true` is an explicit whitelist.
 A present result with `whitelist = false` is an ignore decision. `none`
 means that no rule is eligible.
-[Example source](../../examples/ripgrep.sf)
+[Example source](../../examples/ripgrep.schemaforge)
 
 Load `*.tmp`, `!keep.tmp`, and `keep.tmp/` as rules 1, 2, and 3 from
 the same `.gitignore`. Rule 2 is a whitelist, and rule 3 applies only to

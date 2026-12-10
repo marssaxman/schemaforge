@@ -863,7 +863,7 @@ For a sequence parameter `xs: seq<i64>` containing `[2, 0]`:
 filtering and projection preserve its order. `order by` establishes a new
 order. A single key defaults to ascending. With multiple keys every direction
 must be explicit. Ties can occur in either order, including for a sequence
-source. The [Ninja example](../examples/ninja.sf) uses descending priority
+source. The [Ninja example](../examples/ninja.schemaforge) uses descending priority
 and then its ordinary integer job ID to choose a particular winner.
 
 Each `order by` key must have a type that supports the ordering comparison
@@ -963,7 +963,7 @@ Insert, update, delete and take follow the same steps.
    result if it has one.
 
 Each edit must pass its checks before the call proceeds. In the
-[Cataclysm example](../examples/cataclysm.sf), `swap` exchanges two unique
+[Cataclysm example](../examples/cataclysm.schemaforge), `swap` exchanges two unique
 squares in one update. Both assignments are in place when uniqueness is
 checked. Two separate updates that would create an intermediate duplicate
 fail at the first update.
@@ -1000,7 +1000,7 @@ callee's body. The body runs in its own effect context and sees the state
 after argument evaluation. If an argument fails, the body does not run
 and the top-level call rolls back.
 
-In a proc in the [MPD schema](../examples/mpd.sf), the following binding
+In a proc in the [MPD schema](../examples/mpd.schemaforge), the following binding
 runs `append`, then the read-only `position_of` query sees the new entry.
 
 ```text
@@ -1185,7 +1185,7 @@ those whose assigned values happen to stay the same. The result shape of
 `take` follows the selector table with the table row type as `T`. A
 sequence result preserves the selected stream's order after `order by`
 and `limit`.
-For example, in the [VFS schema](../examples/vfs.sf), the following removes
+For example, in the [VFS schema](../examples/vfs.schemaforge), the following removes
 up to ten pending changes and returns them in ascending ticket order:
 
 ```text
@@ -1295,7 +1295,7 @@ failure identifies the table and field holding the reference. For a
 deletion blocked by a required reference, this is the surviving row's
 table and field.
 
-In the [VFS example](../examples/vfs.sf), inserting a duplicate path
+In the [VFS example](../examples/vfs.schemaforge), inserting a duplicate path
 identifies the insert and the `unique (path)` clause in `Path`. Deleting
 a `Path` row still referenced by a surviving `Pending` row identifies
 the delete and `Pending.file`. Conflicting values are omitted. The first

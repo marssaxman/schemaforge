@@ -23,7 +23,7 @@ carries the original ID and a target ID, which can reflect a replacement.
 `transitive_neighbors` returns one qualifying declaration per original
 target with any transitive reason. It chooses the smallest declaration
 ID as a reproducible witness for this demo.
-[Example source](../../examples/cargo.sf)
+[Example source](../../examples/cargo.schemaforge)
 
 | Given a constructed resolve | Expected answer |
 | --- | --- |

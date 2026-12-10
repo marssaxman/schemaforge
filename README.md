@@ -24,6 +24,10 @@ scope for this tool.
 The [v1 grammar](docs/GRAMMAR.md) and [language specification](docs/LANGUAGE_SPEC.md)
 describe the draft language. The current compiler is an earlier prototype.
 
+Use `.schemaforge` for schema source files, as in
+[`people.schemaforge`](examples/people.schemaforge). The CLI also accepts
+`.sf` as shorthand.
+
 ## Design examples
 
 The [case studies](docs/case-studies/README.md) trace ten small in-memory

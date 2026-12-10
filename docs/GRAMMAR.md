@@ -1,6 +1,6 @@
 # Schemaforge v1 grammar
 
-An `.sf` source file declares one schema. The grammar describes its tokens
+A `.schemaforge` source file declares one schema. The grammar describes its tokens
 and concrete syntax. The [language specification](LANGUAGE_SPEC.md) defines
 types, name resolution, store operations and observable failures. Both
 documents describe the v1 draft.
@@ -42,7 +42,7 @@ constraint on squares is checked after both assignments.
 
 ## Tokens
 
-- An `.sf` source file must be valid UTF-8. A malformed byte sequence
+- A `.schemaforge` source file must be valid UTF-8. A malformed byte sequence
   anywhere in the file or a leading UTF-8 BOM is a source error.
 - Outside strings and comments, whitespace consists of ASCII space,
   horizontal tab, LF and CRLF. LF and CRLF are line endings. A lone CR or

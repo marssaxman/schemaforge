@@ -27,7 +27,7 @@ At depth zero, the update admits every waiting job. `find_work` marks the
 chosen job running before returning it. `finish_job` records either
 completion outcome and calls `admit(pool);` to admit waiting jobs within
 the same top-level call.
-[Example source](../../examples/ninja.sf)
+[Example source](../../examples/ninja.schemaforge)
 
 | Operation, in order | Expected observation |
 | --- | --- |

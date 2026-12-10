@@ -35,7 +35,7 @@ For shared handles, discarding a pending/input value releases that handle;
 other retained handles may keep the bytes alive. The trace compares bytes,
 logical changes and ticket order, without promising raw-resource exclusive
 transfer, exact copy counts or a fixed destructor order.
-[Example source](../../examples/vfs.sf)
+[Example source](../../examples/vfs.schemaforge)
 [Lookup and iteration](https://github.com/rust-lang/rust-analyzer/blob/2025-02-17/crates/vfs/src/lib.rs#L176-L208)
 
 | Operation, in order, on one path | Expected observation |
