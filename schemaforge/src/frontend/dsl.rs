@@ -56,7 +56,7 @@ pub fn parse_file(source: impl AsRef<[u8]>) -> Result<Document, ParseError> {
     .document()
 }
 
-pub(super) fn decode_utf8(source: &[u8]) -> Result<&str, ParseError> {
+pub(crate) fn decode_utf8(source: &[u8]) -> Result<&str, ParseError> {
     std::str::from_utf8(source).map_err(|error| {
         let start = error.valid_up_to();
         match error.error_len() {

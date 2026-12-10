@@ -12,9 +12,25 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "build_scan.rs"]
+mod scan;
+
 pub fn build(input: &Path) -> Result<PathBuf, Error> {
-    let input_text = fs::read_to_string(input)?;
-    let ast = prototype::parse_ast_for_path(input, &input_text)?;
+    let source = fs::read(input)?;
+    if input.extension().is_some_and(|ext| ext == "kdl") {
+        let text = crate::frontend::dsl::decode_utf8(&source)?;
+        let document: kdl::KdlDocument = text.parse()?;
+        if document.nodes().first().is_some_and(|node| {
+            matches!(node.name().value(), "table" | "proc" | "query")
+        }) {
+            return build_prototype(input, text);
+        }
+    }
+    scan::build(input, &source)
+}
+
+fn build_prototype(input: &Path, text: &str) -> Result<PathBuf, Error> {
+    let ast = prototype::parse_ast_for_path(input, text)?;
     let schema = crate::passes::resolve::run(&ast)?;
     let lowered = lower_queries(&schema)?;
 
