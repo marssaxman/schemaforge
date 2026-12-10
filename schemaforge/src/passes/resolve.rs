@@ -1,6 +1,6 @@
 use crate::error::Error;
 use crate::ir::ast::prototype::AstSchema;
-use crate::ir::schema::{
+use crate::ir::schema::prototype::{
     FieldIr, ProcIr, ProcParamIr, QueryIr, SchemaIr, TableIr,
 };
 use crate::plan::ColumnId;

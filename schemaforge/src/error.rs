@@ -10,6 +10,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("pass error: {0}")]
     Pass(String),
+    #[error("schema error: {0}")]
+    Schema(#[from] crate::ir::schema::Diagnostic),
 }
 
 impl From<kdl::KdlError> for Error {

@@ -19,11 +19,24 @@ pub fn find_pass(name: &str) -> Option<&'static PassSpec> {
 fn run_resolve(input: &str) -> Result<String, Error> {
     let ast = ir::ast::prototype::parse_kdl(input)?;
     let schema = passes::resolve::run(&ast)?;
+    Ok(ir::schema::prototype::print_kdl(&schema))
+}
+
+fn resolve_schema(input: &str) -> Result<String, Error> {
+    let ast = ir::ast::parse_kdl(input)?;
+    let schema = passes::resolve_schema::run(&ast)?;
     Ok(ir::schema::print_kdl(&schema))
 }
 
-static PASS_REGISTRY: [PassSpec; 1] = [PassSpec {
-    name: "resolve",
-    help: "Resolve AST into Schema IR",
-    run: run_resolve,
-}];
+static PASS_REGISTRY: [PassSpec; 2] = [
+    PassSpec {
+        name: "resolve",
+        help: "Resolve the prototype AST",
+        run: run_resolve,
+    },
+    PassSpec {
+        name: "resolve-schema",
+        help: "Resolve and validate the source AST into schema IR",
+        run: resolve_schema,
+    },
+];

@@ -1,0 +1,134 @@
+schema {
+    name "people_demo"
+    record 0 {
+        name "PersonSummary"
+        field 0 {
+            name "name"
+            scalar "text"
+        }
+        field 1 {
+            name "id"
+            scalar "i64"
+        }
+    }
+    table 1 {
+        name "people"
+        field 0 {
+            name "id"
+            scalar "i64"
+        }
+        field 1 {
+            name "name"
+            scalar "text"
+        }
+        field 2 {
+            name "age"
+            scalar "i64"
+        }
+    }
+    proc 2 {
+        name "insert_person"
+        parameters {
+            binding 0 {
+                name "id"
+                scalar "i64"
+            }
+            binding 1 {
+                name "name"
+                scalar "text"
+            }
+            binding 2 {
+                name "age"
+                scalar "i64"
+            }
+        }
+        block {
+            insert {
+                table 1
+                assign {
+                    field 0
+                    local 0 {
+                        type {
+                            scalar "i64"
+                        }
+                    }
+                }
+                assign {
+                    field 1
+                    local 1 {
+                        type {
+                            scalar "text"
+                        }
+                    }
+                }
+                assign {
+                    field 2
+                    local 2 {
+                        type {
+                            scalar "i64"
+                        }
+                    }
+                }
+            }
+        }
+    }
+    query 3 {
+        name "list_names_and_ids"
+        parameters
+        result {
+            seq {
+                named 0
+            }
+        }
+        select {
+            type {
+                seq {
+                    named 0
+                }
+            }
+            from {
+                table 1
+                binding 0 {
+                    name "person"
+                    row 1
+                }
+            }
+            projection {
+                construct {
+                    type {
+                        named 0
+                    }
+                    record 0
+                    assign {
+                        field 0
+                        field {
+                            type {
+                                scalar "text"
+                            }
+                            member 1
+                            local 0 {
+                                type {
+                                    row 1
+                                }
+                            }
+                        }
+                    }
+                    assign {
+                        field 1
+                        field {
+                            type {
+                                scalar "i64"
+                            }
+                            member 0
+                            local 0 {
+                                type {
+                                    row 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

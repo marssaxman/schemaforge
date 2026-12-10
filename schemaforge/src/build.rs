@@ -3,7 +3,9 @@ use crate::backend::sqlite::{
 };
 use crate::error::Error;
 use crate::frontend::prototype;
-use crate::ir::schema::{ProcIr, QueryIr, ResolvedSchema};
+use crate::ir::schema::prototype::{
+    ProcIr, ProcParamIr, QueryIr, ResolvedSchema,
+};
 use crate::lower::{lower_queries, LoweredQuery};
 use crate::plan::ColumnId;
 use std::collections::HashMap;
@@ -254,7 +256,7 @@ fn render_main_rs(
 }
 
 fn demo_value(
-    param: &crate::ir::schema::ProcParamIr,
+    param: &ProcParamIr,
     row_index: usize,
     param_index: usize,
 ) -> Result<String, Error> {

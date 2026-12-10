@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::ir::schema::{ProcIr, ResolvedSchema, TableIr};
+use crate::ir::schema::prototype::{ProcIr, ResolvedSchema, TableIr};
 use crate::plan::{ColumnId, Plan};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

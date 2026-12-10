@@ -61,7 +61,8 @@ fn compiles_projection_plan_to_sqlite_sql() {
     );
 }
 
-fn load_resolved_schema() -> schemaforge::ir::schema::ResolvedSchema {
+fn load_resolved_schema() -> schemaforge::ir::schema::prototype::ResolvedSchema
+{
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = manifest_dir.join("tests/fixtures/spike/spike.in.kdl");
     let input = fs::read_to_string(&fixture).expect("read fixture");

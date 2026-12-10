@@ -1,7 +1,6 @@
-use std::fmt::Write;
-use std::ops::Range;
+use kdl::{KdlDocument, KdlNode};
 
-use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
+use crate::ir::kdl::{atom, node, with_span};
 
 use super::super::types::*;
 use super::{Token, DIALECT};
@@ -354,50 +353,4 @@ fn token<T: Token>(tag: &str, value: &Spanned<T>) -> KdlNode {
 
 fn spanned<T>(node: KdlNode, value: &Spanned<T>) -> KdlNode {
     with_span(node, value.span.as_ref())
-}
-
-fn with_span(mut node: KdlNode, span: Option<&Range<usize>>) -> KdlNode {
-    if let Some(span) = span {
-        node.push(KdlEntry::new_prop(
-            "span",
-            format!("{}..{}", span.start, span.end),
-        ));
-    }
-    node
-}
-
-fn node(tag: &str, children: impl IntoIterator<Item = KdlNode>) -> KdlNode {
-    let mut node = KdlNode::new(tag);
-    let mut document = KdlDocument::new();
-    document.nodes_mut().extend(children);
-    if !document.nodes().is_empty() {
-        node.set_children(document);
-    }
-    node
-}
-
-fn atom(tag: &str, value: impl Into<KdlValue>) -> KdlNode {
-    let value = value.into();
-    let mut entry = KdlEntry::new(value);
-    if let Some(text) = entry.value().as_string() {
-        if text.chars().any(needs_escape) {
-            // KDL's default string writer leaves some control characters, including NUL, literal.
-            let mut repr = String::new();
-            for ch in entry.value().to_string().chars() {
-                if needs_escape(ch) {
-                    write!(repr, "\\u{{{:x}}}", u32::from(ch)).unwrap();
-                } else {
-                    repr.push(ch);
-                }
-            }
-            entry.set_value_repr(repr);
-        }
-    }
-    let mut node = KdlNode::new(tag);
-    node.push(entry);
-    node
-}
-
-fn needs_escape(ch: char) -> bool {
-    ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')
 }
