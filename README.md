@@ -53,3 +53,6 @@ cargo run -p schemaforge-cli -- run-pass resolve --in fixtures/input.kdl --out -
 ```bash
 cargo test
 ```
+
+The [independent grammar checks](schemaforge/testdata/parser/README.md#independent-grammar-check)
+run with Python 3.

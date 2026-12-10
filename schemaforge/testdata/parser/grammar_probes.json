@@ -1,0 +1,58 @@
+{
+  "accept": [
+    {"name": "comment-and-contextual-dialect", "start": "document", "source": "// header follows\n dialect 1; schema dialect; table T { dialect: i64 }"},
+    {"name": "opaque-declaration", "start": "document", "source": "dialect 1; schema t; opaque Token;"},
+    {"name": "ordinary-field-names", "start": "document", "source": "dialect 1; schema t; type A = { value: i64, object: text };"},
+    {"name": "pipeline-insert-value", "start": "expr", "source": "from candidate in Candidate insert Person { name = candidate.name }"},
+    {"name": "bulk-insert-statement", "start": "statement", "source": "insert Has from piece in Piece values { piece = piece.number };"},
+    {"name": "single-insert-in-let", "start": "statement", "source": "let id = insert Person { manager = none };"},
+    {"name": "take-in-let", "start": "statement", "source": "let row = from thing in Stuff take maybe_one thing;"},
+    {"name": "grouped-pipeline-source", "start": "expr", "source": "from y in (from x in Table select x) select y"},
+    {"name": "directed-sort-keys", "start": "expr", "source": "from x in Table order by x.a asc, x.b desc select x"},
+    {"name": "cast", "start": "expr", "source": "cast<i64>(i)"},
+    {"name": "exists-with-bare-pipeline", "start": "expr", "source": "exists from p in Person select p"},
+    {"name": "require-with-grouped-pipeline", "start": "expr", "source": "require (from p in Person where p.id == id select maybe_one p)"},
+    {"name": "nested-bare-pipeline-in-filter", "start": "expr", "source": "from p in Person where exists from j in Job where j.owner == p.id select j select p"},
+    {"name": "nested-grouped-pipeline-in-filter", "start": "expr", "source": "from p in Person where exists (from j in Job where j.owner == p.id select j) select p"},
+    {"name": "if-exists", "start": "expr", "source": "if exists x then 1 else 0"},
+    {"name": "if-grouped-exists", "start": "expr", "source": "if (exists x) then 1 else 0"},
+    {"name": "if-require", "start": "expr", "source": "if require flag then 1 else 0"},
+    {"name": "if-nested-test", "start": "expr", "source": "if if a then b else c then 1 else 0"},
+    {"name": "repeated-unique-field", "start": "document", "source": "dialect 1; schema t; table T { x: i64, unique (x, x) }"},
+    {"name": "inline-enum", "start": "document", "source": "dialect 1; schema t; table Job { phase: enum(Ready, Busy) }"},
+    {"name": "nested-types-and-trailing-comma", "start": "document", "source": "dialect 1; schema t; type A = { item: optional<seq<ref<T>>>, };"},
+    {"name": "borrow-as-type-name", "start": "document", "source": "dialect 1; schema t; opaque borrow; table T { payload: borrow } query get() -> borrow { from x in T limit 1 select just_one x.payload }"},
+    {"name": "take-in-query-syntax", "start": "document", "source": "dialect 1; schema name; query cut() -> seq<Stuff> { from x in Stuff take x }"},
+    {"name": "count-terminal", "start": "expr", "source": "from Person count"},
+    {"name": "count-call", "start": "expr", "source": "count(xs)"},
+    {"name": "count-as-field-name", "start": "document", "source": "dialect 1; schema t; table T { count: u64 }"},
+    {"name": "enum-declaration-fragment", "start": "type_decl", "source": "type FileState = enum(Deleted, Excluded, Existing);"},
+    {
+      "name": "mixed-pipeline-contexts-in-block",
+      "start": "block_body",
+      "source": "let next_job =\n  from job in Job\n  where job.phase == JobPhase.Ready\n  order by job.priority desc, job.id asc\n  select first job.id;\n\nlet total: u64 = count(\n  from job in Job\n  where job.phase == JobPhase.Ready\n  select job.id\n);\n\nlet matches = (\n  from job in Job\n  where job.phase == JobPhase.Ready\n  select first job.id\n) == expected;"
+    },
+    {
+      "name": "take-in-proc-fragment",
+      "start": "proc_decl",
+      "source": "proc drain() -> seq<Pending> {\n  let rows = from p in Pending take p;\n  return rows;\n}"
+    }
+  ],
+  "reject": [
+    {"name": "missing-dialect", "start": "document", "source": "schema t;"},
+    {"name": "unsupported-dialect", "start": "document", "source": "dialect 2; schema t;"},
+    {"name": "duplicate-dialect", "start": "document", "source": "dialect 1; dialect 1; schema t;"},
+    {"name": "dialect-after-schema", "start": "document", "source": "schema t; dialect 1;"},
+    {"name": "obsolete-borrowed-result", "start": "document", "source": "dialect 1; schema t; query get() -> borrow Payload { from x in T select just_one x.payload }"},
+    {"name": "obsolete-borrowed-optional-result", "start": "document", "source": "dialect 1; schema t; query get() -> borrow optional<Payload> { from x in T select maybe_one x.payload }"},
+    {"name": "obsolete-opaque-value-modifier", "start": "document", "source": "dialect 1; schema t; opaque value Payload;"},
+    {"name": "obsolete-opaque-object-modifier", "start": "document", "source": "dialect 1; schema t; opaque object Payload;"},
+    {"name": "missing-direction-in-multi-key-sort", "start": "expr", "source": "from x in Table order by x.a, x.b desc select x"},
+    {"name": "second-from", "start": "expr", "source": "from x in Table from y in Table select x"},
+    {"name": "ungrouped-pipeline-source", "start": "expr", "source": "from y in from x in Table select x select y"},
+    {"name": "obsolete-borrowed-proc-result", "start": "document", "source": "dialect 1; schema t; proc get() -> borrow Payload { return input; }"},
+    {"name": "obsolete-borrowed-parameter", "start": "document", "source": "dialect 1; schema t; query get(x: borrow Payload) -> Payload { from row in Table select just_one row.payload }"},
+    {"name": "obsolete-borrowed-type-constructor", "start": "document", "source": "dialect 1; schema t; type View = optional<borrow<Payload>>;"},
+    {"name": "require-with-bare-pipeline", "start": "expr", "source": "require from p in Person where p.id == id select maybe_one p"}
+  ]
+}

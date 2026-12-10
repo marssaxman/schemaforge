@@ -14,6 +14,45 @@ a zero-based, half-open byte range in the original input. For an expected
 token at end of input, both offsets equal the input length. The
 `cause MESSAGE` line describes the expected diagnostic.
 
+## Independent grammar check
+
+The Python 3 checker reads the EBNF blocks in
+[the grammar specification](../../../docs/GRAMMAR.md). It counts complete
+parses up to two. Each accepted input must have one complete parse, and
+each rejected input must have zero.
+
+Run the regression check from the repository root.
+
+```sh
+python3 schemaforge/testdata/parser/check_grammar.py
+```
+
+This checks [the named probes](grammar_probes.json), the raw-byte parser
+fixtures, and any test-owned schemas under
+`schemaforge-cli/tests/fixtures/end-to-end/<scenario>/schema.schemaforge`.
+Each named probe gives its own starting production. `block_body` starts
+with a possibly empty sequence of statements. Fixture sibling names
+specify which sources are accepted or rejected. AST and diagnostic span
+comparisons belong to the Rust parser tests.
+
+The documentation check discovers `examples/*.schemaforge` and fenced
+`text` or `schemaforge` blocks in the README and docs that begin with
+`dialect` or `schema` after any leading comments and whitespace. This
+includes the worked file registry. Run it separately or use `--suite all`
+to run both checks.
+
+```sh
+python3 schemaforge/testdata/parser/check_grammar.py --suite docs
+python3 schemaforge/testdata/parser/check_grammar.py examples/people.schemaforge
+```
+
+Supply `--start` with a file to check a fragment such as `expr`.
+Run the checker’s own focused tests with:
+
+```sh
+python3 -B -m unittest discover -s schemaforge/testdata/parser -p test_check_grammar.py
+```
+
 ## Source bytes and tokens
 
 Case names in this table are under [`source/`](source/).
