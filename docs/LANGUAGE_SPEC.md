@@ -580,11 +580,9 @@ integer operations. Its name alone creates neither a generated identity nor
 a reference constraint. A stale same-store reference can still be
 compared. A lookup by that identity misses after deletion.
 
-A typed reference supplied by the host must come from the receiving
-store. This check follows references through records, optionals,
-sequences and row data fields, including named specializations. It skips
-opaque internals and the origin identity carried by a whole row. That
-identity still belongs to its source store and can resolve only there.
+The [host argument rules](#host-arguments) exempt a whole row's origin
+identity from the check against the receiving store. That identity still
+belongs to its source store and can resolve only there.
 An extracted origin reference retains its source store. It compares
 unequal to references from other stores, is not live in the receiving
 store, and navigation there fails with a missing-target diagnostic. It
@@ -1195,6 +1193,53 @@ up to ten pending changes and returns them in ascending ticket order:
 from change in Pending order by change.ticket limit 10 take change
 ```
 
+## Host arguments
+
+Every argument to a query or proc called by the host must represent a
+value of the declared parameter type. A binding may prevent construction
+of malformed arguments through its API types or reject them before the
+body runs, even when the parameter is unused. A runtime rejection for a
+malformed representation uses a binding-defined error. Examples include
+an undeclared enum member, an integer outside the declared type's range
+and a reference that was never issued for the declared target table.
+Every byte sequence is valid `text`.
+
+Validation follows named specializations and applies recursively to
+record fields, row data fields, sequence elements and present optional
+payloads. An absent optional has no payload to validate. An opaque value
+is a leaf with a binding-defined representation. Validation stops at
+that boundary.
+
+A reference issued by the receiving store is valid at entry even if its
+target has since been removed. Navigation through a stale reference
+fails with the missing-target diagnostic, and an edit that stores one
+fails the stored-reference integrity check. A reference issued by a
+different store fails at entry with the built-in wrong-store diagnostic,
+even if its numeric representation matches a live row in the receiving
+store. The origin identity carried by a whole row is exempt from this
+store check. Ordinary references in the row's data fields still undergo
+validation. The entry check applies to calls from the host. An extracted
+row origin can pass through nested DSL calls under the
+[row identity rules](#tables-identity-and-constraints).
+
+```text
+dialect 1;
+schema host_arguments;
+
+table Entry { identity id, label: text }
+
+proc add(label: text, unused: seq<optional<ref<Entry>>>) {
+  insert Entry { label = label };
+}
+```
+
+Start with an empty store. In a binding that can represent a never-issued
+reference, call `add` with `"example"` and a sequence containing a present
+optional whose payload is that reference. The binding rejects the call
+before the body runs, so `Entry` remains empty. Call `add` again with
+`"example"` and a sequence containing an absent optional. The call
+succeeds and inserts one row.
+
 ## Host results and failures
 
 Every generated query and proc returns a success-or-failure result. Its
@@ -1236,13 +1281,11 @@ violates two unique keys may report either.
 | `assert` | Condition evaluated to false |
 | Edit that violates a constraint | Affected uniqueness or stored-reference integrity check |
 | Reference navigation | Missing target |
-| Host argument containing a typed reference | Reference originates in a different store |
+| [Host argument provenance check](#host-arguments) | Reference was issued by a different store |
 
 Allocation, stack exhaustion and host resource cleanup failures follow the binding and
 runtime. Any failure exposed as an ordinary Schemaforge error must honor
-the whole-call rollback and diagnostic contract. A foreign typed reference
-in a host argument fails validation even when its numeric representation
-matches a live row in the receiving store.
+the whole-call rollback and diagnostic contract.
 
 ## Worked example
 
