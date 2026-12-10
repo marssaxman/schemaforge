@@ -65,6 +65,6 @@ fn load_resolved_schema() -> schemaforge::ir::schema::ResolvedSchema {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = manifest_dir.join("tests/fixtures/spike/spike.in.kdl");
     let input = fs::read_to_string(&fixture).expect("read fixture");
-    let ast = ir::ast::parse_kdl(&input).expect("parse fixture");
+    let ast = ir::ast::prototype::parse_kdl(&input).expect("parse fixture");
     passes::resolve::run(&ast).expect("resolve fixture")
 }

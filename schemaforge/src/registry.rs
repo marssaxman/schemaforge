@@ -17,7 +17,7 @@ pub fn find_pass(name: &str) -> Option<&'static PassSpec> {
 }
 
 fn run_resolve(input: &str) -> Result<String, Error> {
-    let ast = ir::ast::parse_kdl(input)?;
+    let ast = ir::ast::prototype::parse_kdl(input)?;
     let schema = passes::resolve::run(&ast)?;
     Ok(ir::schema::print_kdl(&schema))
 }

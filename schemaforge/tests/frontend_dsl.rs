@@ -1,7 +1,7 @@
 use schemaforge::frontend::dsl::{
     format_parse_error, lex, parse_file, TokenKind,
 };
-use schemaforge::ir::ast::{
+use schemaforge::ir::ast::prototype::{
     AstField, AstParam, AstProc, AstQuery, AstSchema, AstTable,
 };
 

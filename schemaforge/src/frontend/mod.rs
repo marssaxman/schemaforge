@@ -1,7 +1,7 @@
 pub mod dsl;
 
 use crate::error::Error;
-use crate::ir::ast::AstSchema;
+use crate::ir::ast::prototype::{self, AstSchema};
 use std::path::Path;
 
 pub fn parse_ast_for_path(
@@ -9,7 +9,7 @@ pub fn parse_ast_for_path(
     source: &str,
 ) -> Result<AstSchema, Error> {
     match path.extension().and_then(|ext| ext.to_str()) {
-        Some("kdl") => crate::ir::ast::parse_kdl(source),
+        Some("kdl") => prototype::parse_kdl(source),
         Some("sf") | Some("schemaforge") => dsl::parse_file(source)
             .map_err(|err| Error::Parse(dsl::format_parse_error(source, &err))),
         Some(ext) => Err(Error::Parse(format!(

@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::ir::ast::AstSchema;
+use crate::ir::ast::prototype::AstSchema;
 use crate::ir::schema::{
     FieldIr, ProcIr, ProcParamIr, QueryIr, SchemaIr, TableIr,
 };

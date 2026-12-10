@@ -1,4 +1,4 @@
-use crate::ir::ast::{
+use crate::ir::ast::prototype::{
     AstField, AstParam, AstProc, AstQuery, AstSchema, AstTable,
 };
 use logos::Logos;
