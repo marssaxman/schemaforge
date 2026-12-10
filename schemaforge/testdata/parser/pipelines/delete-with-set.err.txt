@@ -1,0 +1,2 @@
+span 54..57
+cause delete accepts no assignments

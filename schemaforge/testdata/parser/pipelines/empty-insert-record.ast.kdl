@@ -1,0 +1,19 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        table {
+            name "Empty"
+        }
+        proc {
+            name "make"
+            parameters
+            block {
+                insert {
+                    name "Empty"
+                    record
+                }
+            }
+        }
+    }
+}

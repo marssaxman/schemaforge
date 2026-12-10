@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  update Input limit 2 set label = label_value;
+}

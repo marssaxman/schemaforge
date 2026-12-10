@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  insert Output from item in Input where item.enabled limit 2 values { label = item.label };
+}

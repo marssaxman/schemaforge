@@ -1,0 +1,426 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                let {
+                    name "selected_all"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "selected_maybe_one"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        select {
+                            mode "maybe_one"
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "selected_just_one"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        select {
+                            mode "just_one"
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "selected_at_least_one"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        select {
+                            mode "at_least_one"
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "selected_first"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        select {
+                            mode "first"
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "selected_last"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        select {
+                            mode "last"
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "taken_all"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        take {
+                            name "item"
+                        }
+                    }
+                }
+                let {
+                    name "taken_maybe_one"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        take {
+                            cardinality "maybe_one"
+                            name "item"
+                        }
+                    }
+                }
+                let {
+                    name "taken_just_one"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        take {
+                            cardinality "just_one"
+                            name "item"
+                        }
+                    }
+                }
+                let {
+                    name "taken_at_least_one"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        take {
+                            cardinality "at_least_one"
+                            name "item"
+                        }
+                    }
+                }
+                let {
+                    name "has_rows"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        exists
+                    }
+                }
+                let {
+                    name "row_count"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        count
+                    }
+                }
+                let {
+                    name "inserted"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            where {
+                                name-expr {
+                                    name "enabled"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                }
+                            }
+                            limit {
+                                integer "2"
+                            }
+                        }
+                        insert {
+                            name "Output"
+                            record {
+                                assign {
+                                    name "label"
+                                    name-expr {
+                                        name "label_value"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

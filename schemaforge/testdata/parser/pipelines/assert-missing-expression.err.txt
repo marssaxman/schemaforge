@@ -1,0 +1,2 @@
+span 47..48
+cause expected an expression after assert

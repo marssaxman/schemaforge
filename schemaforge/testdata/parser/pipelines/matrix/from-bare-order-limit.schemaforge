@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+query probe() -> seq<i64> {
+  from Input order by high limit 2 select projected
+}

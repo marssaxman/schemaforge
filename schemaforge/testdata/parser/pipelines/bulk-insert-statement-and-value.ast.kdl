@@ -1,0 +1,184 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        table {
+            name "Person"
+            identity {
+                name "id"
+            }
+            field {
+                name "label"
+                named-type {
+                    name "text"
+                }
+            }
+            field {
+                name "rank"
+                named-type {
+                    name "i64"
+                }
+            }
+            field {
+                name "ready"
+                named-type {
+                    name "bool"
+                }
+            }
+        }
+        proc {
+            name "copy_people"
+            parameters {
+                parameter {
+                    name "rows"
+                    seq-type {
+                        named-type {
+                            name "Person"
+                        }
+                    }
+                }
+            }
+            result {
+                seq-type {
+                    ref-type {
+                        name "Person"
+                    }
+                }
+            }
+            block {
+                bulk-insert {
+                    name "Person"
+                    from {
+                        binding {
+                            name "row"
+                        }
+                        source {
+                            name-expr {
+                                name "rows"
+                            }
+                        }
+                        where {
+                            field {
+                                name-expr {
+                                    name "row"
+                                }
+                                name "ready"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "row"
+                                    }
+                                    name "id"
+                                }
+                                direction "asc"
+                            }
+                        }
+                        limit {
+                            integer "3"
+                        }
+                    }
+                    record {
+                        assign {
+                            name "rank"
+                            field {
+                                name-expr {
+                                    name "row"
+                                }
+                                name "rank"
+                            }
+                        }
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "row"
+                                }
+                                name "label"
+                            }
+                        }
+                        assign {
+                            name "ready"
+                            field {
+                                name-expr {
+                                    name "row"
+                                }
+                                name "ready"
+                            }
+                        }
+                    }
+                }
+                return {
+                    pipeline {
+                        from {
+                            binding {
+                                name "row"
+                            }
+                            source {
+                                name-expr {
+                                    name "rows"
+                                }
+                            }
+                            where {
+                                field {
+                                    name-expr {
+                                        name "row"
+                                    }
+                                    name "ready"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "row"
+                                        }
+                                        name "id"
+                                    }
+                                    direction "asc"
+                                }
+                            }
+                            limit {
+                                integer "3"
+                            }
+                        }
+                        insert {
+                            name "Person"
+                            record {
+                                assign {
+                                    name "label"
+                                    field {
+                                        name-expr {
+                                            name "row"
+                                        }
+                                        name "label"
+                                    }
+                                }
+                                assign {
+                                    name "rank"
+                                    field {
+                                        name-expr {
+                                            name "row"
+                                        }
+                                        name "rank"
+                                    }
+                                }
+                                assign {
+                                    name "ready"
+                                    field {
+                                        name-expr {
+                                            name "row"
+                                        }
+                                        name "ready"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

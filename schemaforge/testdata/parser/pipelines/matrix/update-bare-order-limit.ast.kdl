@@ -1,0 +1,35 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                update {
+                    target {
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            name-expr {
+                                name "high"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

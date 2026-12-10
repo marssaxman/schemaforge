@@ -1,0 +1,181 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        proc {
+            name "exercise"
+            parameters {
+                parameter {
+                    name "flag"
+                    named-type {
+                        name "bool"
+                    }
+                }
+                parameter {
+                    name "seed"
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            block {
+                let {
+                    name "inferred"
+                    name-expr {
+                        name "seed"
+                    }
+                }
+                let {
+                    name "typed"
+                    annotation {
+                        named-type {
+                            name "i64"
+                        }
+                    }
+                    name-expr {
+                        name "inferred"
+                    }
+                }
+                assert {
+                    name-expr {
+                        name "flag"
+                    }
+                }
+                if {
+                    name-expr {
+                        name "flag"
+                    }
+                    block
+                }
+                if {
+                    name-expr {
+                        name "flag"
+                    }
+                    block {
+                        call {
+                            name "ping"
+                            arguments
+                        }
+                    }
+                    block {
+                        if {
+                            name-expr {
+                                name "other"
+                            }
+                            block {
+                                call {
+                                    name "ping"
+                                    arguments {
+                                        name-expr {
+                                            name "typed"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if {
+                    name-expr {
+                        name "flag"
+                    }
+                    block {
+                        call {
+                            name "ping"
+                            arguments {
+                                name-expr {
+                                    name "typed"
+                                }
+                                name-expr {
+                                    name "seed"
+                                }
+                            }
+                        }
+                    }
+                    block
+                }
+                call {
+                    name "ping"
+                    arguments {
+                        name-expr {
+                            name "seed"
+                        }
+                        name-expr {
+                            name "typed"
+                        }
+                    }
+                }
+                return
+            }
+        }
+        proc {
+            name "pick"
+            parameters {
+                parameter {
+                    name "flag"
+                    named-type {
+                        name "bool"
+                    }
+                }
+                parameter {
+                    name "yes_value"
+                    named-type {
+                        name "i64"
+                    }
+                }
+                parameter {
+                    name "no_value"
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            result {
+                named-type {
+                    name "i64"
+                }
+            }
+            block {
+                let {
+                    name "selected"
+                    if {
+                        name-expr {
+                            name "flag"
+                        }
+                        name-expr {
+                            name "yes_value"
+                        }
+                        name-expr {
+                            name "no_value"
+                        }
+                    }
+                }
+                if {
+                    name-expr {
+                        name "flag"
+                    }
+                    block {
+                        return {
+                            name-expr {
+                                name "selected"
+                            }
+                        }
+                    }
+                }
+                return {
+                    if {
+                        name-expr {
+                            name "flag"
+                        }
+                        name-expr {
+                            name "yes_value"
+                        }
+                        name-expr {
+                            name "no_value"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

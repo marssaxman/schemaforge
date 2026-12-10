@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  update item in Input order by item.rank asc set label = item.label;
+  update item in Input order by item.rank desc set label = item.label;
+  update item in Input order by item.rank asc, item.id asc set label = item.label;
+  update item in Input order by item.rank asc, item.id desc set label = item.label;
+  update item in Input order by item.rank desc, item.id asc set label = item.label;
+  update item in Input order by item.rank desc, item.id desc set label = item.label;
+  update item in Input order by item.rank desc, item.id asc, item.label desc set label = item.label;
+}

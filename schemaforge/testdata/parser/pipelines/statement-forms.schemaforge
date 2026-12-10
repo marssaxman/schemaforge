@@ -1,0 +1,23 @@
+dialect 1;
+schema edits;
+
+proc exercise(flag: bool, seed: i64) {
+  let inferred = seed;
+  let typed: i64 = inferred;
+  assert flag;
+  if flag {}
+  if flag {
+    ping();
+  } else {
+    if other { ping(typed,); }
+  }
+  if flag { ping(typed, seed); } else {}
+  ping(seed, typed,);
+  return;
+}
+
+proc pick(flag: bool, yes_value: i64, no_value: i64) -> i64 {
+  let selected = if flag then yes_value else no_value;
+  if flag { return selected; }
+  return if flag then yes_value else no_value;
+}

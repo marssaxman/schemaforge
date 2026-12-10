@@ -1,0 +1,2 @@
+span 84..88
+cause expected a clause or terminal after the sort direction

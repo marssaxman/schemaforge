@@ -1,0 +1,2 @@
+span 77..82
+cause selection clauses precede update assignments

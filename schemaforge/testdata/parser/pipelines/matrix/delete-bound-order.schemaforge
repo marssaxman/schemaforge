@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  delete item in Input order by item.rank;
+}

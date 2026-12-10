@@ -1,0 +1,22 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                delete {
+                    target {
+                        name "Input"
+                    }
+                    where {
+                        name-expr {
+                            name "enabled"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

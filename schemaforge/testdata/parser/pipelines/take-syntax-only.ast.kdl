@@ -1,0 +1,84 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        table {
+            name "Person"
+            identity {
+                name "id"
+            }
+            field {
+                name "label"
+                named-type {
+                    name "text"
+                }
+            }
+        }
+        proc {
+            name "inspect"
+            parameters {
+                parameter {
+                    name "saved"
+                    seq-type {
+                        named-type {
+                            name "Person"
+                        }
+                    }
+                }
+            }
+            block {
+                let {
+                    name "no_binding"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Person"
+                                }
+                            }
+                        }
+                        take {
+                            name "row"
+                        }
+                    }
+                }
+                let {
+                    name "wrong_alias"
+                    pipeline {
+                        from {
+                            binding {
+                                name "row"
+                            }
+                            source {
+                                name-expr {
+                                    name "Person"
+                                }
+                            }
+                        }
+                        take {
+                            name "Person"
+                        }
+                    }
+                }
+                let {
+                    name "sequence_source"
+                    pipeline {
+                        from {
+                            binding {
+                                name "row"
+                            }
+                            source {
+                                name-expr {
+                                    name "saved"
+                                }
+                            }
+                        }
+                        take {
+                            name "row"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

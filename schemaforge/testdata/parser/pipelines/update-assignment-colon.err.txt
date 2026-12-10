@@ -1,0 +1,2 @@
+span 62..63
+cause expected = after the assignment field

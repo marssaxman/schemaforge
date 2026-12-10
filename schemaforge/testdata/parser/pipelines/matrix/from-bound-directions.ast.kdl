@@ -1,0 +1,304 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                let {
+                    name "sorted_single_asc"
+                    pipeline {
+                        from {
+                            binding {
+                                name "item"
+                            }
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "rank"
+                                    }
+                                    direction "asc"
+                                }
+                            }
+                        }
+                        select {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_single_desc"
+                    pipeline {
+                        from {
+                            binding {
+                                name "item"
+                            }
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "rank"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_asc_asc"
+                    pipeline {
+                        from {
+                            binding {
+                                name "item"
+                            }
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "rank"
+                                    }
+                                    direction "asc"
+                                }
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "id"
+                                    }
+                                    direction "asc"
+                                }
+                            }
+                        }
+                        select {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_asc_desc"
+                    pipeline {
+                        from {
+                            binding {
+                                name "item"
+                            }
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "rank"
+                                    }
+                                    direction "asc"
+                                }
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "id"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_desc_asc"
+                    pipeline {
+                        from {
+                            binding {
+                                name "item"
+                            }
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "rank"
+                                    }
+                                    direction "desc"
+                                }
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "id"
+                                    }
+                                    direction "asc"
+                                }
+                            }
+                        }
+                        select {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_desc_desc"
+                    pipeline {
+                        from {
+                            binding {
+                                name "item"
+                            }
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "rank"
+                                    }
+                                    direction "desc"
+                                }
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "id"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_three_keys"
+                    pipeline {
+                        from {
+                            binding {
+                                name "item"
+                            }
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "rank"
+                                    }
+                                    direction "desc"
+                                }
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "id"
+                                    }
+                                    direction "asc"
+                                }
+                                key {
+                                    field {
+                                        name-expr {
+                                            name "item"
+                                        }
+                                        name "label"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

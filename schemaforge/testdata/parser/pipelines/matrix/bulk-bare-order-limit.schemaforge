@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  insert Output from Input order by high limit 2 values { label = label_value };
+}

@@ -1,0 +1,46 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        table {
+            name "Person"
+            identity {
+                name "id"
+            }
+            field {
+                name "label"
+                named-type {
+                    name "text"
+                }
+            }
+        }
+        query {
+            name "drain"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "Person"
+                    }
+                }
+            }
+            body {
+                pipeline {
+                    from {
+                        binding {
+                            name "row"
+                        }
+                        source {
+                            name-expr {
+                                name "Person"
+                            }
+                        }
+                    }
+                    take {
+                        name "row"
+                    }
+                }
+            }
+        }
+    }
+}

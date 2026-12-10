@@ -1,0 +1,183 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        query {
+            name "deep"
+            parameters
+            result {
+                seq-type {
+                    seq-type {
+                        named-type {
+                            name "i64"
+                        }
+                    }
+                }
+            }
+            body {
+                pipeline {
+                    from {
+                        binding {
+                            name "outer"
+                        }
+                        source {
+                            group {
+                                body {
+                                    pipeline {
+                                        from {
+                                            binding {
+                                                name "inner"
+                                            }
+                                            source {
+                                                name-expr {
+                                                    name "Input"
+                                                }
+                                            }
+                                            order-by {
+                                                key {
+                                                    field {
+                                                        name-expr {
+                                                            name "inner"
+                                                        }
+                                                        name "rank"
+                                                    }
+                                                    direction "desc"
+                                                }
+                                            }
+                                        }
+                                        select {
+                                            name-expr {
+                                                name "inner"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        where {
+                            exists {
+                                pipeline {
+                                    from {
+                                        binding {
+                                            name "audit"
+                                        }
+                                        source {
+                                            name-expr {
+                                                name "Audit"
+                                            }
+                                        }
+                                        where {
+                                            binary {
+                                                operator "=="
+                                                field {
+                                                    name-expr {
+                                                        name "audit"
+                                                    }
+                                                    name "owner"
+                                                }
+                                                field {
+                                                    name-expr {
+                                                        name "outer"
+                                                    }
+                                                    name "id"
+                                                }
+                                            }
+                                        }
+                                    }
+                                    select {
+                                        name-expr {
+                                            name "audit"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        order-by {
+                            key {
+                                call {
+                                    name-expr {
+                                        name "count"
+                                    }
+                                    arguments {
+                                        pipeline {
+                                            from {
+                                                binding {
+                                                    name "entry"
+                                                }
+                                                source {
+                                                    name-expr {
+                                                        name "Audit"
+                                                    }
+                                                }
+                                            }
+                                            select {
+                                                field {
+                                                    name-expr {
+                                                        name "entry"
+                                                    }
+                                                    name "id"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                direction "asc"
+                            }
+                            key {
+                                field {
+                                    name-expr {
+                                        name "outer"
+                                    }
+                                    name "rank"
+                                }
+                                direction "desc"
+                            }
+                        }
+                        limit {
+                            integer "2"
+                        }
+                    }
+                    select {
+                        pipeline {
+                            from {
+                                binding {
+                                    name "related"
+                                }
+                                source {
+                                    name-expr {
+                                        name "Job"
+                                    }
+                                }
+                                where {
+                                    binary {
+                                        operator "=="
+                                        field {
+                                            name-expr {
+                                                name "related"
+                                            }
+                                            name "owner"
+                                        }
+                                        field {
+                                            name-expr {
+                                                name "outer"
+                                            }
+                                            name "id"
+                                        }
+                                    }
+                                }
+                            }
+                            select {
+                                field {
+                                    name-expr {
+                                        name "related"
+                                    }
+                                    name "rank"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

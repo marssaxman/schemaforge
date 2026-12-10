@@ -1,0 +1,131 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                delete {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+                delete {
+                    cardinality "maybe_one"
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+                delete {
+                    cardinality "just_one"
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+                delete {
+                    cardinality "at_least_one"
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+            }
+        }
+    }
+}

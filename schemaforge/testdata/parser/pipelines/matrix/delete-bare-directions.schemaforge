@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  delete Input order by high asc;
+  delete Input order by high desc;
+  delete Input order by high asc, low asc;
+  delete Input order by high asc, low desc;
+  delete Input order by high desc, low asc;
+  delete Input order by high desc, low desc;
+  delete Input order by high desc, low asc, label_value desc;
+}

@@ -1,0 +1,49 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+query bad() -> seq<i64> {
+  from item in Input where item.ready where other select item
+}

@@ -1,0 +1,14 @@
+dialect 1;
+schema edits;
+
+table Person { identity id, label: text, rank: i64 }
+
+proc insert_rows(existing: Person, saved: seq<Person>) -> ref<Person> {
+  insert Person { label = "blue", rank = 7, };
+  insert Person ({ label = "green", rank = 8 });
+  insert Person existing;
+  insert Person (existing);
+  insert Person saved;
+  let new_id = insert Person { label = "white", rank = 9 };
+  return insert Person existing;
+}

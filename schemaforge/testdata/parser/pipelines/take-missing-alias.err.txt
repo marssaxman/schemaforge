@@ -1,0 +1,2 @@
+span 86..87
+cause expected a row alias after the take qualifier

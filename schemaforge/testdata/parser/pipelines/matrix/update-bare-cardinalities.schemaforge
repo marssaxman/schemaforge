@@ -1,0 +1,9 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  update Input where enabled order by high limit 2 set label = label_value;
+  update maybe_one Input where enabled order by high limit 2 set label = label_value;
+  update just_one Input where enabled order by high limit 2 set label = label_value, rank = replacement;
+  update at_least_one Input where enabled order by high limit 2 set label = label_value;
+}

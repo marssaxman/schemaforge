@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+proc bad() {
+  insert Output from Input limit 2 order by rank values { label = label_value };
+}

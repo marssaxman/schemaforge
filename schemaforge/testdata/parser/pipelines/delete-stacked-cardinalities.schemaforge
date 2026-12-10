@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+proc bad() {
+  delete just_one at_least_one Input;
+}

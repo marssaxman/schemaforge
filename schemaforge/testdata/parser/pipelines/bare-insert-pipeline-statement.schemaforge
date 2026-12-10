@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+proc bad() {
+  from Input insert Output { label = label_value };
+}

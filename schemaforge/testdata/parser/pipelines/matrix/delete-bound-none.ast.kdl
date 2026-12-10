@@ -1,0 +1,20 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                delete {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                }
+            }
+        }
+    }
+}

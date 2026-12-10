@@ -1,0 +1,2 @@
+span 41..45
+cause a pipeline expression cannot stand alone as a statement

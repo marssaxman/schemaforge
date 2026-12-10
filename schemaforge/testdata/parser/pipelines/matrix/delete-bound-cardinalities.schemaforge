@@ -1,0 +1,9 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  delete item in Input where item.enabled order by item.rank limit 2;
+  delete maybe_one item in Input where item.enabled order by item.rank limit 2;
+  delete just_one item in Input where item.enabled order by item.rank limit 2;
+  delete at_least_one item in Input where item.enabled order by item.rank limit 2;
+}

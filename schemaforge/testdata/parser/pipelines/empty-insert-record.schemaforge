@@ -1,0 +1,5 @@
+dialect 1;
+schema edits;
+
+table Empty {}
+proc make() { insert Empty {}; }

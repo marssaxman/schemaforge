@@ -1,0 +1,2 @@
+span 66..67
+cause expected values after the bulk insert source

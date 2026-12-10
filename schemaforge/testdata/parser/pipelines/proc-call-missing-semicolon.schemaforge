@@ -1,0 +1,4 @@
+dialect 1;
+schema edits;
+
+proc bad() { ping(value) }

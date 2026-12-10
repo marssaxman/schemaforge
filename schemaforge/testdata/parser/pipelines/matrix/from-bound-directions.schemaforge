@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  let sorted_single_asc = from item in Input order by item.rank asc select item.rank;
+  let sorted_single_desc = from item in Input order by item.rank desc select item.rank;
+  let sorted_asc_asc = from item in Input order by item.rank asc, item.id asc select item.rank;
+  let sorted_asc_desc = from item in Input order by item.rank asc, item.id desc select item.rank;
+  let sorted_desc_asc = from item in Input order by item.rank desc, item.id asc select item.rank;
+  let sorted_desc_desc = from item in Input order by item.rank desc, item.id desc select item.rank;
+  let sorted_three_keys = from item in Input order by item.rank desc, item.id asc, item.label desc select item.rank;
+}

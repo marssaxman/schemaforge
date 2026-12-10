@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+query bad() -> seq<i64> {
+  from left + right select value
+}

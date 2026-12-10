@@ -1,0 +1,8 @@
+dialect 1;
+schema edits;
+
+table Person { identity id, label: text }
+
+query drain() -> seq<Person> {
+  from row in Person take row
+}

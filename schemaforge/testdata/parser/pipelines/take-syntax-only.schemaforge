@@ -1,0 +1,10 @@
+dialect 1;
+schema edits;
+
+table Person { identity id, label: text }
+
+proc inspect(saved: seq<Person>) {
+  let no_binding = from Person take row;
+  let wrong_alias = from row in Person take Person;
+  let sequence_source = from row in saved take row;
+}

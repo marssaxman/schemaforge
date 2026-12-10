@@ -1,0 +1,9 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  delete Input where enabled order by high limit 2;
+  delete maybe_one Input where enabled order by high limit 2;
+  delete just_one Input where enabled order by high limit 2;
+  delete at_least_one Input where enabled order by high limit 2;
+}

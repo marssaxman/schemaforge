@@ -1,0 +1,2 @@
+span 51..52
+cause a statement if ends with its block

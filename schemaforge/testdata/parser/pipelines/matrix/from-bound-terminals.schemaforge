@@ -1,0 +1,18 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  let selected_all = from item in Input where item.enabled order by item.rank limit 2 select item.rank;
+  let selected_maybe_one = from item in Input where item.enabled order by item.rank limit 2 select maybe_one item.rank;
+  let selected_just_one = from item in Input where item.enabled order by item.rank limit 2 select just_one item.rank;
+  let selected_at_least_one = from item in Input where item.enabled order by item.rank limit 2 select at_least_one item.rank;
+  let selected_first = from item in Input where item.enabled order by item.rank limit 2 select first item.rank;
+  let selected_last = from item in Input where item.enabled order by item.rank limit 2 select last item.rank;
+  let taken_all = from item in Input where item.enabled order by item.rank limit 2 take item;
+  let taken_maybe_one = from item in Input where item.enabled order by item.rank limit 2 take maybe_one item;
+  let taken_just_one = from item in Input where item.enabled order by item.rank limit 2 take just_one item;
+  let taken_at_least_one = from item in Input where item.enabled order by item.rank limit 2 take at_least_one item;
+  let has_rows = from item in Input where item.enabled order by item.rank limit 2 exists;
+  let row_count = from item in Input where item.enabled order by item.rank limit 2 count;
+  let inserted = from item in Input where item.enabled order by item.rank limit 2 insert Output { label = item.label };
+}

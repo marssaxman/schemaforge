@@ -1,0 +1,276 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                            direction "asc"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                            direction "desc"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                            direction "asc"
+                        }
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "id"
+                            }
+                            direction "asc"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                            direction "asc"
+                        }
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "id"
+                            }
+                            direction "desc"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                            direction "desc"
+                        }
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "id"
+                            }
+                            direction "asc"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                            direction "desc"
+                        }
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "id"
+                            }
+                            direction "desc"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                            direction "desc"
+                        }
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "id"
+                            }
+                            direction "asc"
+                        }
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                            direction "desc"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

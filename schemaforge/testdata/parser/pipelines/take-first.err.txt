@@ -1,0 +1,2 @@
+span 78..83
+cause take accepts a cardinality qualifier or the row alias

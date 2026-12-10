@@ -1,0 +1,2 @@
+span 63..64
+cause expected a pipeline terminal

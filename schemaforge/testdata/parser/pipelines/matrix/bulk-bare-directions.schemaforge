@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  insert Output from Input order by high asc values { label = label_value };
+  insert Output from Input order by high desc values { label = label_value };
+  insert Output from Input order by high asc, low asc values { label = label_value };
+  insert Output from Input order by high asc, low desc values { label = label_value };
+  insert Output from Input order by high desc, low asc values { label = label_value };
+  insert Output from Input order by high desc, low desc values { label = label_value };
+  insert Output from Input order by high desc, low asc, label_value desc values { label = label_value };
+}

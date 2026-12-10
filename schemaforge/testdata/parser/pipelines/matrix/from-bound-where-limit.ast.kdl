@@ -1,0 +1,50 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                pipeline {
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        where {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "enabled"
+                            }
+                        }
+                        limit {
+                            integer "2"
+                        }
+                    }
+                    select {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "rank"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

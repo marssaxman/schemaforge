@@ -1,0 +1,9 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  update item in Input where item.enabled order by item.rank limit 2 set label = item.label;
+  update maybe_one item in Input where item.enabled order by item.rank limit 2 set label = item.label;
+  update just_one item in Input where item.enabled order by item.rank limit 2 set label = item.label, rank = replacement;
+  update at_least_one item in Input where item.enabled order by item.rank limit 2 set label = item.label;
+}

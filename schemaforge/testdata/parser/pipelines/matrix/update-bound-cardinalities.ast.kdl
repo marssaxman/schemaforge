@@ -1,0 +1,181 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                update {
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    cardinality "maybe_one"
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                update {
+                    cardinality "just_one"
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                        assign {
+                            name "rank"
+                            name-expr {
+                                name "replacement"
+                            }
+                        }
+                    }
+                }
+                update {
+                    cardinality "at_least_one"
+                    target {
+                        binding {
+                            name "item"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "item"
+                            }
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "rank"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                    set {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

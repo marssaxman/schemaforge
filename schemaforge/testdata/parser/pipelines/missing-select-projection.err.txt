@@ -1,0 +1,2 @@
+span 70..71
+cause expected an expression after select

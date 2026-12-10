@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+proc bad() {
+  update Input set;
+}

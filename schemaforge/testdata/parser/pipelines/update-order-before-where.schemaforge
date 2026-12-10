@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+proc bad() {
+  update item in Input order by item.rank desc where item.ready set rank = replacement;
+}

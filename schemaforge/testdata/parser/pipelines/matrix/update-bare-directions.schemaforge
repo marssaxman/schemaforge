@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  update Input order by high asc set label = label_value;
+  update Input order by high desc set label = label_value;
+  update Input order by high asc, low asc set label = label_value;
+  update Input order by high asc, low desc set label = label_value;
+  update Input order by high desc, low asc set label = label_value;
+  update Input order by high desc, low desc set label = label_value;
+  update Input order by high desc, low asc, label_value desc set label = label_value;
+}

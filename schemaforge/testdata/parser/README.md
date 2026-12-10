@@ -88,3 +88,67 @@ reversed operands and incorrect grouping visible.
 | `cast_expr` | `cast-missing-operand`, `cast-missing-type-close`, `cast-extra-operand` |
 | `if_expr`, `exists_expr`, and their use as operands | `if-missing-then`, `if-missing-else`, `if-missing-then-expression`, `bare-conditional-operands`, `exists-missing-operand`, `bare-exists-arithmetic-operand` |
 | `unary_expr`, `compare_expr`, `from_pipeline` | `bare-require-exists`, `bare-require-conditional`, `bare-require-pipeline`, `bare-pipeline-comparison-operand`, `bare-nested-pipeline-source` |
+
+## Pipelines, statements, and edits
+
+### Generated matrices
+
+Each fixture in [`pipelines/matrix/`](pipelines/matrix/) is a full script
+with a canonical AST expectation. The [generator](pipelines/generate.py)
+pairs explicit source fragments with expected KDL subtrees. Run it from
+the repository root to regenerate or verify the checked-in pairs.
+
+```sh
+python3 schemaforge/testdata/parser/pipelines/generate.py
+python3 schemaforge/testdata/parser/pipelines/generate.py --check
+```
+
+The clause-presence matrix crosses four productions and two target
+forms with eight clause patterns, for 64 fixtures. Each `bare` case
+omits the row binding and each `bound` case adds `item in`.
+The suffixes are `none`, `where`, `order`, `limit`, `where-order`,
+`where-limit`, `order-limit`, and `where-order-limit`. Present clauses
+appear in source order as `where`, `order by`, then `limit`.
+
+| Filename prefix | Production and checked shape |
+| --- | --- |
+| `from-{bare,bound}-` | `from_pipeline` in a query result with a `select` projection |
+| `bulk-{bare,bound}-` | Bulk `insert_stmt` with a `from_pipeline` followed by `values` and a record |
+| `update-{bare,bound}-` | `update_stmt` with an edit target and a `set` list |
+| `delete-{bare,bound}-` | `delete_stmt` with an edit target |
+
+The companion matrices share scripts across closely related forms.
+
+| Filename suffix | Coverage |
+| --- | --- |
+| `-directions` | For each of the four productions and both target forms, one key with `asc` or `desc`, all four ordered two-key direction pairs, and a mixed three-key example. The clause-presence matrix supplies an undirected single key. |
+| `-terminals` | For both `from` forms, `select` alone and with each cardinality, `first`, or `last`. `take` alone and with each cardinality. `exists`, `count`, and terminal `insert` each have their own subtree. A bare `take` source exercises syntax that fails static validation. |
+| `-cardinalities` | For `update` and `delete` with either target form, the absent qualifier and each of `maybe_one`, `just_one`, and `at_least_one` precede the same selection clauses. The `just_one` update also pins a two-assignment list. |
+
+### Focused cases
+
+Case names in these tables are under [`pipelines/`](pipelines/).
+
+| Production or boundary | Accepted cases |
+| --- | --- |
+| `statement`, `block`, `let_binding`, `proc_call_stmt` | `statement-forms` covers typed and untyped bindings, assertions, both return forms, calls with zero or more arguments, and statement `if` with an absent, empty, or populated else block. It also shows the distinct expression `if` tree. |
+| `insert_stmt`, `insert_expr`, terminal `insert` | `insert-operands` distinguishes direct and grouped records, bare and grouped row values, sequence operands, and insert expressions used as values. `empty-insert-record` covers an empty record. `bulk-insert-statement-and-value` pairs the `values` statement with the terminal that returns inserted references. |
+| Terminal `take` | `query-body-take` is accepted syntax whose edit effect fails the read-only query check. `take-syntax-only` preserves a missing binding, a wrong alias, and a sequence source for static validation. |
+| `from_pipeline`, `postfix_expr`, nested `pipeline_expr` | `nested-pipeline-boundaries` puts pipelines in a source, predicate, sort-key call, and projection. `postfix-pipeline-sources` covers a list, call, subscript and field chain, and grouped infix expression. |
+| `selection_clauses`, `assignment` in edits | `edit-clause-values` pins a pipeline inside an update assignment, a conditional assignment after a comma, and a nested pipeline inside a delete predicate before its limit. |
+
+| Production or boundary | Rejected cases |
+| --- | --- |
+| `selection_clauses` order | `from-where-limit-order`, `from-order-where-limit`, `from-order-limit-where`, `from-limit-where-order`, `from-limit-order-where`, `update-order-before-where`, `delete-order-after-limit`, `bulk-order-after-limit` |
+| Clause repetition and operands | `repeated-where`, `repeated-order`, `repeated-limit`, `missing-limit-value`, `missing-where-value` |
+| Source and row binding | `missing-from-source`, `repeated-row-binding`, `ungrouped-infix-source` |
+| `order_clause`, `directed_key` | `order-missing-by`, `order-missing-key`, `order-missing-leading-direction`, `order-missing-middle-direction`, `order-missing-final-direction`, `order-trailing-comma`, `order-doubled-direction` |
+| Missing terminal or malformed `select` | `missing-pipeline-terminal`, `missing-select-projection`, `select-stacked-modes`, `select-cardinality-then-last` |
+| Terminal `take` | `take-first`, `take-last`, `take-missing-alias`, `take-field-as-alias` |
+| Terminals `exists` and `count` | `exists-with-qualifier`, `exists-with-projection`, `count-with-qualifier`, `count-with-projection` |
+| Terminal `insert` | `insert-terminal-with-qualifier`, `insert-terminal-with-values`, `insert-terminal-with-group` |
+| Edit qualifiers | `update-first-qualifier`, `update-cardinality-after-target`, `delete-last-qualifier`, `delete-cardinality-after-target`, `delete-stacked-cardinalities` |
+| `update_stmt`, `delete_stmt`, `assignment` | `update-missing-set`, `update-empty-set`, `update-assignment-colon`, `update-trailing-assignment-comma`, `update-where-after-set`, `delete-with-set` |
+| Insert statement and expression boundaries | `insert-missing-operand`, `bulk-missing-values`, `bulk-values-require-record`, `bulk-statement-as-expression`, `bare-insert-pipeline-statement` |
+| Statement and expression `if` | `statement-if-with-then`, `expression-if-with-block`, `statement-if-semicolon`, `statement-else-if` |
+| Other statement boundaries | `assert-missing-expression`, `return-missing-semicolon`, `proc-call-missing-semicolon`, `proc-call-with-postfix`, `bare-literal-statement` |

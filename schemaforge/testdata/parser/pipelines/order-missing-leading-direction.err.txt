@@ -1,0 +1,2 @@
+span 79..80
+cause every key in a multi-key order needs a direction

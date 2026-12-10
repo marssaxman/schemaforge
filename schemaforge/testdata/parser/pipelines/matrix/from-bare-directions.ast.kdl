@@ -1,0 +1,223 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                let {
+                    name "sorted_single_asc"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                    direction "asc"
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_single_desc"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_asc_asc"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                    direction "asc"
+                                }
+                                key {
+                                    name-expr {
+                                        name "low"
+                                    }
+                                    direction "asc"
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_asc_desc"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                    direction "asc"
+                                }
+                                key {
+                                    name-expr {
+                                        name "low"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_desc_asc"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                    direction "desc"
+                                }
+                                key {
+                                    name-expr {
+                                        name "low"
+                                    }
+                                    direction "asc"
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_desc_desc"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                    direction "desc"
+                                }
+                                key {
+                                    name-expr {
+                                        name "low"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+                let {
+                    name "sorted_three_keys"
+                    pipeline {
+                        from {
+                            source {
+                                name-expr {
+                                    name "Input"
+                                }
+                            }
+                            order-by {
+                                key {
+                                    name-expr {
+                                        name "high"
+                                    }
+                                    direction "desc"
+                                }
+                                key {
+                                    name-expr {
+                                        name "low"
+                                    }
+                                    direction "asc"
+                                }
+                                key {
+                                    name-expr {
+                                        name "label_value"
+                                    }
+                                    direction "desc"
+                                }
+                            }
+                        }
+                        select {
+                            name-expr {
+                                name "projected"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,2 @@
+span 51..52
+cause expected a semicolon after the proc call

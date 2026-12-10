@@ -1,0 +1,2 @@
+span 78..86
+cause select accepts one modifier

@@ -1,0 +1,38 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        query {
+            name "probe"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                pipeline {
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        where {
+                            name-expr {
+                                name "enabled"
+                            }
+                        }
+                    }
+                    select {
+                        name-expr {
+                            name "projected"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

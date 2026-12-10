@@ -1,0 +1,9 @@
+dialect 1;
+schema edits;
+
+proc inspect() {
+  let literal_list = from [8, 9] count;
+  let subscript_field = from queue()[bucket].entries count;
+  let call_source = from count(input) count;
+  let grouped_infix = from (left + right) count;
+}

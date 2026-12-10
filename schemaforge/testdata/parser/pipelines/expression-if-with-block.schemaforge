@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+proc bad() {
+  let chosen = if flag { return yes_value; } else { return no_value; };
+}

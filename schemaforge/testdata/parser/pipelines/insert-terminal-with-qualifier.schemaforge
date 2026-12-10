@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+query bad() -> seq<i64> {
+  from Input insert at_least_one Output { label = label_value }
+}

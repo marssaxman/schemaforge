@@ -1,0 +1,93 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        proc {
+            name "inspect"
+            parameters
+            block {
+                let {
+                    name "literal_list"
+                    pipeline {
+                        from {
+                            source {
+                                list {
+                                    integer "8"
+                                    integer "9"
+                                }
+                            }
+                        }
+                        count
+                    }
+                }
+                let {
+                    name "subscript_field"
+                    pipeline {
+                        from {
+                            source {
+                                field {
+                                    index {
+                                        call {
+                                            name-expr {
+                                                name "queue"
+                                            }
+                                            arguments
+                                        }
+                                        name-expr {
+                                            name "bucket"
+                                        }
+                                    }
+                                    name "entries"
+                                }
+                            }
+                        }
+                        count
+                    }
+                }
+                let {
+                    name "call_source"
+                    pipeline {
+                        from {
+                            source {
+                                call {
+                                    name-expr {
+                                        name "count"
+                                    }
+                                    arguments {
+                                        name-expr {
+                                            name "input"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        count
+                    }
+                }
+                let {
+                    name "grouped_infix"
+                    pipeline {
+                        from {
+                            source {
+                                group {
+                                    body {
+                                        binary {
+                                            operator "+"
+                                            name-expr {
+                                                name "left"
+                                            }
+                                            name-expr {
+                                                name "right"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        count
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,2 @@
+span 90..91
+cause expected a direction before the next key

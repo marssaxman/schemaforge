@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  insert Output from item in Input order by item.rank asc values { label = item.label };
+  insert Output from item in Input order by item.rank desc values { label = item.label };
+  insert Output from item in Input order by item.rank asc, item.id asc values { label = item.label };
+  insert Output from item in Input order by item.rank asc, item.id desc values { label = item.label };
+  insert Output from item in Input order by item.rank desc, item.id asc values { label = item.label };
+  insert Output from item in Input order by item.rank desc, item.id desc values { label = item.label };
+  insert Output from item in Input order by item.rank desc, item.id asc, item.label desc values { label = item.label };
+}

@@ -1,0 +1,311 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                bulk-insert {
+                    name "Output"
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "rank"
+                                }
+                                direction "asc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "rank"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "rank"
+                                }
+                                direction "asc"
+                            }
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "id"
+                                }
+                                direction "asc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "rank"
+                                }
+                                direction "asc"
+                            }
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "id"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "rank"
+                                }
+                                direction "desc"
+                            }
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "id"
+                                }
+                                direction "asc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "rank"
+                                }
+                                direction "desc"
+                            }
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "id"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        binding {
+                            name "item"
+                        }
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "rank"
+                                }
+                                direction "desc"
+                            }
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "id"
+                                }
+                                direction "asc"
+                            }
+                            key {
+                                field {
+                                    name-expr {
+                                        name "item"
+                                    }
+                                    name "label"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            field {
+                                name-expr {
+                                    name "item"
+                                }
+                                name "label"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

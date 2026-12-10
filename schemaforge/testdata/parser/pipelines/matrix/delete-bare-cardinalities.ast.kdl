@@ -1,0 +1,95 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                delete {
+                    target {
+                        name "Input"
+                    }
+                    where {
+                        name-expr {
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            name-expr {
+                                name "high"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+                delete {
+                    cardinality "maybe_one"
+                    target {
+                        name "Input"
+                    }
+                    where {
+                        name-expr {
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            name-expr {
+                                name "high"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+                delete {
+                    cardinality "just_one"
+                    target {
+                        name "Input"
+                    }
+                    where {
+                        name-expr {
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            name-expr {
+                                name "high"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+                delete {
+                    cardinality "at_least_one"
+                    target {
+                        name "Input"
+                    }
+                    where {
+                        name-expr {
+                            name "enabled"
+                        }
+                    }
+                    order-by {
+                        key {
+                            name-expr {
+                                name "high"
+                            }
+                        }
+                    }
+                    limit {
+                        integer "2"
+                    }
+                }
+            }
+        }
+    }
+}

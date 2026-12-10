@@ -1,0 +1,2 @@
+span 67..73
+cause expected a source expression after the row binding

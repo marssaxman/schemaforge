@@ -1,0 +1,2 @@
+span 57..69
+cause delete accepts one cardinality qualifier

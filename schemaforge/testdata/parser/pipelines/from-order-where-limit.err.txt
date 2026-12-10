@@ -1,0 +1,2 @@
+span 79..84
+cause where must precede order by

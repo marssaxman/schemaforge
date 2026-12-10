@@ -1,0 +1,18 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  let selected_all = from Input where enabled order by high limit 2 select projected;
+  let selected_maybe_one = from Input where enabled order by high limit 2 select maybe_one projected;
+  let selected_just_one = from Input where enabled order by high limit 2 select just_one projected;
+  let selected_at_least_one = from Input where enabled order by high limit 2 select at_least_one projected;
+  let selected_first = from Input where enabled order by high limit 2 select first projected;
+  let selected_last = from Input where enabled order by high limit 2 select last projected;
+  let taken_all = from Input where enabled order by high limit 2 take item;
+  let taken_maybe_one = from Input where enabled order by high limit 2 take maybe_one item;
+  let taken_just_one = from Input where enabled order by high limit 2 take just_one item;
+  let taken_at_least_one = from Input where enabled order by high limit 2 take at_least_one item;
+  let has_rows = from Input where enabled order by high limit 2 exists;
+  let row_count = from Input where enabled order by high limit 2 count;
+  let inserted = from Input where enabled order by high limit 2 insert Output { label = label_value };
+}

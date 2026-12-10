@@ -1,0 +1,2 @@
+span 48..53
+cause update accepts only a cardinality qualifier before the target

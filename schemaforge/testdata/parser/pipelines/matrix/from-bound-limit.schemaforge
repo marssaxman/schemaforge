@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+query probe() -> seq<i64> {
+  from item in Input limit 2 select item.rank
+}

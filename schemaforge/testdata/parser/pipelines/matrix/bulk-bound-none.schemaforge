@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  insert Output from item in Input values { label = item.label };
+}

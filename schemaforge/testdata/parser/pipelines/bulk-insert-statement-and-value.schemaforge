@@ -1,0 +1,11 @@
+dialect 1;
+schema edits;
+
+table Person { identity id, label: text, rank: i64, ready: bool }
+
+proc copy_people(rows: seq<Person>) -> seq<ref<Person>> {
+  insert Person from row in rows where row.ready order by row.id asc limit 3
+    values { rank = row.rank, label = row.label, ready = row.ready, };
+  return from row in rows where row.ready order by row.id asc limit 3
+    insert Person { label = row.label, rank = row.rank, ready = row.ready };
+}

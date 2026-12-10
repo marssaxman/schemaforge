@@ -1,0 +1,2 @@
+span 71..79
+cause count accepts no modifier

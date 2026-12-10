@@ -1,0 +1,142 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        proc {
+            name "revise"
+            parameters {
+                parameter {
+                    name "flag"
+                    named-type {
+                        name "bool"
+                    }
+                }
+                parameter {
+                    name "left_value"
+                    named-type {
+                        name "text"
+                    }
+                }
+                parameter {
+                    name "right_value"
+                    named-type {
+                        name "text"
+                    }
+                }
+            }
+            block {
+                update {
+                    target {
+                        binding {
+                            name "row"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        field {
+                            name-expr {
+                                name "row"
+                            }
+                            name "ready"
+                        }
+                    }
+                    set {
+                        assign {
+                            name "rank"
+                            call {
+                                name-expr {
+                                    name "count"
+                                }
+                                arguments {
+                                    pipeline {
+                                        from {
+                                            binding {
+                                                name "candidate"
+                                            }
+                                            source {
+                                                name-expr {
+                                                    name "Change"
+                                                }
+                                            }
+                                        }
+                                        select {
+                                            field {
+                                                name-expr {
+                                                    name "candidate"
+                                                }
+                                                name "delta"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        assign {
+                            name "label"
+                            if {
+                                name-expr {
+                                    name "flag"
+                                }
+                                name-expr {
+                                    name "left_value"
+                                }
+                                name-expr {
+                                    name "right_value"
+                                }
+                            }
+                        }
+                    }
+                }
+                delete {
+                    target {
+                        binding {
+                            name "row"
+                        }
+                        name "Input"
+                    }
+                    where {
+                        exists {
+                            pipeline {
+                                from {
+                                    binding {
+                                        name "candidate"
+                                    }
+                                    source {
+                                        name-expr {
+                                            name "Change"
+                                        }
+                                    }
+                                    where {
+                                        binary {
+                                            operator "=="
+                                            field {
+                                                name-expr {
+                                                    name "candidate"
+                                                }
+                                                name "owner"
+                                            }
+                                            field {
+                                                name-expr {
+                                                    name "row"
+                                                }
+                                                name "id"
+                                            }
+                                        }
+                                    }
+                                }
+                                select {
+                                    name-expr {
+                                        name "candidate"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    limit {
+                        integer "1"
+                    }
+                }
+            }
+        }
+    }
+}

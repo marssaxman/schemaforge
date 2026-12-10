@@ -1,0 +1,2 @@
+span 62..70
+cause the update cardinality qualifier follows the verb

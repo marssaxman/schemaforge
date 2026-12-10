@@ -1,0 +1,2 @@
+span 71..77
+cause expected an expression after where

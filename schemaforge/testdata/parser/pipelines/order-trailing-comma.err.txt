@@ -1,0 +1,2 @@
+span 97..103
+cause expected a sort key after the comma

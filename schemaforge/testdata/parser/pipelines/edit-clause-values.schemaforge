@@ -1,0 +1,12 @@
+dialect 1;
+schema edits;
+
+proc revise(flag: bool, left_value: text, right_value: text) {
+  update row in Input
+    where row.ready
+    set rank = count(from candidate in Change select candidate.delta),
+        label = if flag then left_value else right_value;
+  delete row in Input
+    where exists from candidate in Change where candidate.owner == row.id select candidate
+    limit 1;
+}

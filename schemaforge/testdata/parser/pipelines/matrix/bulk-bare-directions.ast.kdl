@@ -1,0 +1,230 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                name-expr {
+                                    name "high"
+                                }
+                                direction "asc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                name-expr {
+                                    name "high"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                name-expr {
+                                    name "high"
+                                }
+                                direction "asc"
+                            }
+                            key {
+                                name-expr {
+                                    name "low"
+                                }
+                                direction "asc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                name-expr {
+                                    name "high"
+                                }
+                                direction "asc"
+                            }
+                            key {
+                                name-expr {
+                                    name "low"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                name-expr {
+                                    name "high"
+                                }
+                                direction "desc"
+                            }
+                            key {
+                                name-expr {
+                                    name "low"
+                                }
+                                direction "asc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                name-expr {
+                                    name "high"
+                                }
+                                direction "desc"
+                            }
+                            key {
+                                name-expr {
+                                    name "low"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        order-by {
+                            key {
+                                name-expr {
+                                    name "high"
+                                }
+                                direction "desc"
+                            }
+                            key {
+                                name-expr {
+                                    name "low"
+                                }
+                                direction "asc"
+                            }
+                            key {
+                                name-expr {
+                                    name "label_value"
+                                }
+                                direction "desc"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

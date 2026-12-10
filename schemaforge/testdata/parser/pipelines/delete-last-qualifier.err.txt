@@ -1,0 +1,2 @@
+span 48..52
+cause delete accepts only a cardinality qualifier before the target

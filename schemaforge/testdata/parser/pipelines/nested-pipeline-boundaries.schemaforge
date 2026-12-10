@@ -1,0 +1,10 @@
+dialect 1;
+schema edits;
+
+query deep() -> seq<seq<i64>> {
+  from outer in (from inner in Input order by inner.rank desc select inner)
+  where exists from audit in Audit where audit.owner == outer.id select audit
+  order by count(from entry in Audit select entry.id) asc, outer.rank desc
+  limit 2
+  select from related in Job where related.owner == outer.id select related.rank
+}

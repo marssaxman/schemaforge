@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  delete item in Input order by item.rank asc;
+  delete item in Input order by item.rank desc;
+  delete item in Input order by item.rank asc, item.id asc;
+  delete item in Input order by item.rank asc, item.id desc;
+  delete item in Input order by item.rank desc, item.id asc;
+  delete item in Input order by item.rank desc, item.id desc;
+  delete item in Input order by item.rank desc, item.id asc, item.label desc;
+}

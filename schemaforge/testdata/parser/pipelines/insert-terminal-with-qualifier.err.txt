@@ -1,0 +1,2 @@
+span 72..84
+cause expected an insert destination table name

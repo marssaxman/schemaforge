@@ -1,0 +1,6 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  insert Output from Input where enabled order by high values { label = label_value };
+}

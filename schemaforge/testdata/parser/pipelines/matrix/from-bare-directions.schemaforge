@@ -1,0 +1,12 @@
+dialect 1;
+schema combinations;
+
+proc probe() {
+  let sorted_single_asc = from Input order by high asc select projected;
+  let sorted_single_desc = from Input order by high desc select projected;
+  let sorted_asc_asc = from Input order by high asc, low asc select projected;
+  let sorted_asc_desc = from Input order by high asc, low desc select projected;
+  let sorted_desc_asc = from Input order by high desc, low asc select projected;
+  let sorted_desc_desc = from Input order by high desc, low desc select projected;
+  let sorted_three_keys = from Input order by high desc, low asc, label_value desc select projected;
+}

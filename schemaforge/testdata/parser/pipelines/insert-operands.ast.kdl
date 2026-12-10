@@ -1,0 +1,126 @@
+document {
+    dialect 1
+    schema {
+        name "edits"
+        table {
+            name "Person"
+            identity {
+                name "id"
+            }
+            field {
+                name "label"
+                named-type {
+                    name "text"
+                }
+            }
+            field {
+                name "rank"
+                named-type {
+                    name "i64"
+                }
+            }
+        }
+        proc {
+            name "insert_rows"
+            parameters {
+                parameter {
+                    name "existing"
+                    named-type {
+                        name "Person"
+                    }
+                }
+                parameter {
+                    name "saved"
+                    seq-type {
+                        named-type {
+                            name "Person"
+                        }
+                    }
+                }
+            }
+            result {
+                ref-type {
+                    name "Person"
+                }
+            }
+            block {
+                insert {
+                    name "Person"
+                    record {
+                        assign {
+                            name "label"
+                            text "blue"
+                        }
+                        assign {
+                            name "rank"
+                            integer "7"
+                        }
+                    }
+                }
+                insert {
+                    name "Person"
+                    group {
+                        body {
+                            record {
+                                assign {
+                                    name "label"
+                                    text "green"
+                                }
+                                assign {
+                                    name "rank"
+                                    integer "8"
+                                }
+                            }
+                        }
+                    }
+                }
+                insert {
+                    name "Person"
+                    name-expr {
+                        name "existing"
+                    }
+                }
+                insert {
+                    name "Person"
+                    group {
+                        body {
+                            name-expr {
+                                name "existing"
+                            }
+                        }
+                    }
+                }
+                insert {
+                    name "Person"
+                    name-expr {
+                        name "saved"
+                    }
+                }
+                let {
+                    name "new_id"
+                    insert {
+                        name "Person"
+                        record {
+                            assign {
+                                name "label"
+                                text "white"
+                            }
+                            assign {
+                                name "rank"
+                                integer "9"
+                            }
+                        }
+                    }
+                }
+                return {
+                    insert {
+                        name "Person"
+                        name-expr {
+                            name "existing"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

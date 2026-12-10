@@ -1,0 +1,2 @@
+span 62..71
+cause the delete cardinality qualifier follows the verb

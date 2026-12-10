@@ -1,0 +1,6 @@
+dialect 1;
+schema edits;
+
+proc bad() {
+  if flag then yes_value else no_value;
+}

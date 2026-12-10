@@ -1,0 +1,35 @@
+document {
+    dialect 1
+    schema {
+        name "combinations"
+        proc {
+            name "probe"
+            parameters
+            block {
+                bulk-insert {
+                    name "Output"
+                    from {
+                        source {
+                            name-expr {
+                                name "Input"
+                            }
+                        }
+                        where {
+                            name-expr {
+                                name "enabled"
+                            }
+                        }
+                    }
+                    record {
+                        assign {
+                            name "label"
+                            name-expr {
+                                name "label_value"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
