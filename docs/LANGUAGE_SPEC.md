@@ -1240,6 +1240,42 @@ before the body runs, so `Entry` remains empty. Call `add` again with
 `"example"` and a sequence containing an absent optional. The call
 succeeds and inserts one row.
 
+## Host value isolation
+
+When a host call retains all or part of an argument in the store or in a
+result, it captures the ordinary contents as values. The store and
+returned results preserve those contents if the host mutates or replaces
+the argument after the call returns. If the host mutates the representation
+of a returned value, stored data and independently returned results retain
+their contents. These rules apply recursively to text bytes, record
+fields, sequence elements, present optional payloads and the captured
+fields of whole-row values, including named specializations.
+
+Successful query and proc results can be retained across later edits and
+store destruction. This includes the pre-edit row values returned by
+`take`. A binding may copy values, share immutable backing storage that
+the result keeps alive, or use copy-on-write. At successful call
+completion, a `take` result may take ownership of uniquely owned backing
+storage for the removed rows.
+
+A copied `ref<Table>` retains its store and row identity. Navigation
+through it reads current store state and can fail if the target is gone.
+A copied opaque handle may share its underlying resource. Host mutations
+of that resource are outside the store's [rollback guarantee](#procedures-and-edits).
+
+1. Start with an empty `Entry` table declaring `key: text` and
+   `unique (key)`. Insert a row using a host byte buffer containing `alpha`,
+   then overwrite the buffer with `omega`. Looking up `alpha` finds the
+   inserted row, looking up `omega` misses, and inserting `alpha` again
+   fails with a uniqueness diagnostic.
+2. With that single row in `Entry`, the query body
+   `from e in Entry select [e.key]` returns a `seq<seq<text>>`. Run the
+   query twice to obtain `a` and `b`, each containing `[["alpha"]]`.
+   In a mutable host representation, replace the first element of `a`'s
+   inner sequence with `"omega"`. Reading `b` and running the query again
+   both give `[["alpha"]]`. With immutable results, rebind `a` to a new
+   value containing `[["omega"]]` and make the same observations.
+
 ## Host results and failures
 
 Every generated query and proc returns a success-or-failure result. Its
@@ -1247,11 +1283,12 @@ signature is independent of whether its current body can fail. Rust uses
 `Result` and C++ uses an equivalent value result. A resultless proc has an
 empty success value. A lookup can succeed with absence.
 
-Every query returns a value. A returned payload can survive later edits,
-pin release and store destruction. In the [LevelDB case](case-studies/leveldb.md),
-a lookup through a released pin misses and a previously returned payload
-handle remains usable. A host that wants cleanup at a particular step must
-release all its owning handles at that step.
+Every query returns a value. Returned values follow the
+[host value isolation rules](#host-value-isolation). In the
+[LevelDB case](case-studies/leveldb.md), a lookup through a released pin
+misses and a previously returned payload handle remains usable after pin
+release and store destruction. A host that wants cleanup at a particular
+step must release all its owning handles at that step.
 
 An ordinary error contains only its built-in diagnostic. Callers retain
 inputs needed for retry. The diagnostic identifies the failing check and
