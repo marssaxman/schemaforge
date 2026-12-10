@@ -1,0 +1,4 @@
+dialect 1;
+schema example;
+opaque Handle
+table T {}

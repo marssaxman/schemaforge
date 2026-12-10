@@ -1,0 +1,2 @@
+span 43..44
+cause expected > after the sequence element type

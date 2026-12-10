@@ -1,0 +1,2 @@
+span 58..59
+cause expected at least one field name in a unique declaration

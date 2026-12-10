@@ -1,0 +1,3 @@
+dialect 1;
+schema escapes;
+query sample() -> text { "café ☕ \\ \" \n \r \t \08 \09" }

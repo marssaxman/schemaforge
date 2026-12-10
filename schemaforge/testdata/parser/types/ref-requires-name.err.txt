@@ -1,0 +1,2 @@
+span 40..48
+cause expected a table identifier in ref, found a type constructor

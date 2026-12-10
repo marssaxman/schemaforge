@@ -1,0 +1,2 @@
+dialect 1;schema tight;
+query comparisons(x:i64,y:i64)->seq<bool>{[x==y,x!=y,x<=y,x>=y]}

@@ -1,0 +1,23 @@
+document {
+    dialect 1
+    schema {
+        name "boundaries"
+        proc {
+            name "example"
+            parameters
+            block {
+                let {
+                    name "x"
+                    annotation {
+                        optional-type {
+                            named-type {
+                                name "i64"
+                            }
+                        }
+                    }
+                    none
+                }
+            }
+        }
+    }
+}

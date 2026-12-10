@@ -1,0 +1,2 @@
+*.schemaforge -text
+source/ascii-whitespace-crlf.schemaforge whitespace=cr-at-eol

@@ -1,0 +1,3 @@
+dialect 1;
+schema example;
+query sample() -> i64 { 1__2 }

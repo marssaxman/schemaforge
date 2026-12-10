@@ -1,0 +1,2 @@
+span 37..38
+cause invalid UTF-8

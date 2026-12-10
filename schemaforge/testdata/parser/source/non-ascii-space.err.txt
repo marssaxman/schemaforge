@@ -1,0 +1,2 @@
+span 17..19
+cause non-ASCII whitespace between tokens

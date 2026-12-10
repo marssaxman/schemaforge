@@ -1,0 +1,70 @@
+document {
+    dialect 1
+    schema {
+        name "tight"
+        query {
+            name "comparisons"
+            parameters {
+                parameter {
+                    name "x"
+                    named-type {
+                        name "i64"
+                    }
+                }
+                parameter {
+                    name "y"
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            result {
+                seq-type {
+                    named-type {
+                        name "bool"
+                    }
+                }
+            }
+            body {
+                list {
+                    binary {
+                        operator "=="
+                        name-expr {
+                            name "x"
+                        }
+                        name-expr {
+                            name "y"
+                        }
+                    }
+                    binary {
+                        operator "!="
+                        name-expr {
+                            name "x"
+                        }
+                        name-expr {
+                            name "y"
+                        }
+                    }
+                    binary {
+                        operator "<="
+                        name-expr {
+                            name "x"
+                        }
+                        name-expr {
+                            name "y"
+                        }
+                    }
+                    binary {
+                        operator ">="
+                        name-expr {
+                            name "x"
+                        }
+                        name-expr {
+                            name "y"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

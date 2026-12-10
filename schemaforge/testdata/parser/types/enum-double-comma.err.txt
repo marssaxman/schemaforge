@@ -1,0 +1,2 @@
+span 47..48
+cause expected an enum member or closing parenthesis, found another comma

@@ -1,0 +1,2 @@
+span 53..57
+cause unexpected identifier after the integer expression

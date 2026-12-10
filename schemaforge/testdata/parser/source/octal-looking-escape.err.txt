@@ -1,0 +1,2 @@
+span 53..56
+cause a digit from 0 to 7 follows the NUL escape

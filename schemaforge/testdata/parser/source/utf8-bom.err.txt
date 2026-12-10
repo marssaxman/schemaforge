@@ -1,0 +1,2 @@
+span 0..3
+cause leading UTF-8 BOM

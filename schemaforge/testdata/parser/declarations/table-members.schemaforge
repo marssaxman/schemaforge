@@ -1,0 +1,14 @@
+dialect 1;
+schema members;
+
+table Empty {}
+opaque Payload;
+table Single { value: Payload }
+type Rank = i64;
+table Item {
+  identity id,
+  label: text,
+  unique (label),
+  rank: Rank,
+  unique (rank, label,),
+}

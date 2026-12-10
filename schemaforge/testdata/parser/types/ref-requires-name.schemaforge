@@ -1,0 +1,3 @@
+dialect 1;
+schema example;
+type R = ref<optional<T>>;

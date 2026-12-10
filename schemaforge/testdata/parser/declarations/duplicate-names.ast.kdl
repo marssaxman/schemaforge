@@ -1,0 +1,25 @@
+document {
+    dialect 1
+    schema {
+        name "duplicates"
+        opaque {
+            name "Shared"
+        }
+        table {
+            name "Shared"
+            identity {
+                name "id"
+            }
+            field {
+                name "id"
+                named-type {
+                    name "i64"
+                }
+            }
+            unique {
+                name "id"
+                name "id"
+            }
+        }
+    }
+}

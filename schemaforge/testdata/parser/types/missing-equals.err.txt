@@ -1,0 +1,2 @@
+span 39..42
+cause expected = after the type name

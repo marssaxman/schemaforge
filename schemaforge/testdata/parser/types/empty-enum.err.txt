@@ -1,0 +1,2 @@
+span 41..42
+cause expected at least one enum member

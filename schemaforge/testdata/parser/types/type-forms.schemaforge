@@ -1,0 +1,9 @@
+dialect 1;
+schema shapes;
+
+type Plain = text;
+type Empty = {};
+type Single = { present: bool };
+type Nested = { refs: optional<seq<ref<Ghost>>>, state: enum(Hot, Cold,), };
+type Flag = enum(On);
+type Unknown = Missing;

@@ -1,0 +1,2 @@
+span 44..44
+cause expected a semicolon after the type declaration at end of input

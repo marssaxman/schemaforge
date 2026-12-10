@@ -1,0 +1,2 @@
+span 21..23
+cause non-ASCII character in identifier

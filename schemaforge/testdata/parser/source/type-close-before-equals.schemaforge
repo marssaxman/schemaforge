@@ -1,0 +1,3 @@
+dialect 1;
+schema boundaries;
+proc example() { let x: optional<i64> = none; }

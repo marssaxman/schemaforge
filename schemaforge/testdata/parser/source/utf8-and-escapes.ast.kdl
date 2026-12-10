@@ -1,0 +1,18 @@
+document {
+    dialect 1
+    schema {
+        name "escapes"
+        query {
+            name "sample"
+            parameters
+            result {
+                named-type {
+                    name "text"
+                }
+            }
+            body {
+                text "café ☕ \\ \" \n \r \t \u{0}8 \u{0}9"
+            }
+        }
+    }
+}

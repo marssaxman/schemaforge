@@ -1,0 +1,2 @@
+span 18..19
+cause expected an identifier for the schema name, found an integer

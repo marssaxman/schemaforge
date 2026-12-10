@@ -1,0 +1,2 @@
+span 45..46
+cause expected a type argument in optional

@@ -1,0 +1,2 @@
+span 39..40
+cause expected a result type after ->

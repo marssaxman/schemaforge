@@ -1,0 +1,3 @@
+dialect 1;
+schema example;
+table T { label: text, unique label }

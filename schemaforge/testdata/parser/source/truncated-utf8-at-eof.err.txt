@@ -1,0 +1,2 @@
+span 40..42
+cause incomplete UTF-8 sequence

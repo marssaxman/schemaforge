@@ -1,0 +1,29 @@
+document {
+    dialect 1
+    schema {
+        name "integers"
+        query {
+            name "sample"
+            parameters
+            result {
+                seq-type {
+                    named-type {
+                        name "i64"
+                    }
+                }
+            }
+            body {
+                list {
+                    integer "0"
+                    integer "7"
+                    integer "1002"
+                    unary {
+                        operator "-"
+                        integer "42"
+                    }
+                    integer "18446744073709551616"
+                }
+            }
+        }
+    }
+}

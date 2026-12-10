@@ -1,0 +1,6 @@
+document {
+    dialect 1
+    schema {
+        name "bare"
+    }
+}

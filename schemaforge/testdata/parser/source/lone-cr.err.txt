@@ -1,0 +1,2 @@
+span 10..11
+cause lone CR between tokens

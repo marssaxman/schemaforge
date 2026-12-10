@@ -1,0 +1,13 @@
+dialect 1;
+schema dialect;
+table _Row2 {
+  count: u64,
+  dialect: i64,
+  borrow: text,
+  value: text,
+  object: text,
+  fn: bool,
+  Fn: bool
+}
+query Count() -> u64 { from _Row2 count }
+query count_flags() -> u64 { count(from r in _Row2 select r.fn) }

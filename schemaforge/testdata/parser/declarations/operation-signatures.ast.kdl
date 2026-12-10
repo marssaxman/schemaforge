@@ -1,0 +1,93 @@
+document {
+    dialect 1
+    schema {
+        name "signatures"
+        query {
+            name "ready"
+            parameters
+            result {
+                named-type {
+                    name "bool"
+                }
+            }
+            body {
+                bool true
+            }
+        }
+        proc {
+            name "noop"
+            parameters
+            block
+        }
+        query {
+            name "echo"
+            parameters {
+                parameter {
+                    name "value"
+                    named-type {
+                        name "text"
+                    }
+                }
+            }
+            result {
+                named-type {
+                    name "text"
+                }
+            }
+            body {
+                name-expr {
+                    name "value"
+                }
+            }
+        }
+        type {
+            name "Result"
+            optional-type {
+                named-type {
+                    name "text"
+                }
+            }
+        }
+        proc {
+            name "pick"
+            parameters {
+                parameter {
+                    name "preferred"
+                    named-type {
+                        name "text"
+                    }
+                }
+                parameter {
+                    name "fallback"
+                    named-type {
+                        name "Result"
+                    }
+                }
+            }
+            result {
+                named-type {
+                    name "text"
+                }
+            }
+            block {
+                return {
+                    name-expr {
+                        name "preferred"
+                    }
+                }
+            }
+        }
+        proc {
+            name "accept"
+            parameters {
+                parameter {
+                    name "value"
+                    named-type {
+                        name "text"
+                    }
+                }
+            }
+            block
+        }
+    }
+}

@@ -1,0 +1,110 @@
+document {
+    dialect 1
+    schema {
+        name "dialect"
+        table {
+            name "_Row2"
+            field {
+                name "count"
+                named-type {
+                    name "u64"
+                }
+            }
+            field {
+                name "dialect"
+                named-type {
+                    name "i64"
+                }
+            }
+            field {
+                name "borrow"
+                named-type {
+                    name "text"
+                }
+            }
+            field {
+                name "value"
+                named-type {
+                    name "text"
+                }
+            }
+            field {
+                name "object"
+                named-type {
+                    name "text"
+                }
+            }
+            field {
+                name "fn"
+                named-type {
+                    name "bool"
+                }
+            }
+            field {
+                name "Fn"
+                named-type {
+                    name "bool"
+                }
+            }
+        }
+        query {
+            name "Count"
+            parameters
+            result {
+                named-type {
+                    name "u64"
+                }
+            }
+            body {
+                pipeline {
+                    from {
+                        source {
+                            name-expr {
+                                name "_Row2"
+                            }
+                        }
+                    }
+                    count
+                }
+            }
+        }
+        query {
+            name "count_flags"
+            parameters
+            result {
+                named-type {
+                    name "u64"
+                }
+            }
+            body {
+                call {
+                    name-expr {
+                        name "count"
+                    }
+                    arguments {
+                        pipeline {
+                            from {
+                                binding {
+                                    name "r"
+                                }
+                                source {
+                                    name-expr {
+                                        name "_Row2"
+                                    }
+                                }
+                            }
+                            select {
+                                field {
+                                    name-expr {
+                                        name "r"
+                                    }
+                                    name "fn"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,2 @@
+span 41..46
+cause expected a semicolon after the opaque declaration

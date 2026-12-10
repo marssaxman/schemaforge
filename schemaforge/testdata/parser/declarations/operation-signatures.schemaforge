@@ -1,0 +1,9 @@
+dialect 1;
+schema signatures;
+
+query ready() -> bool { true }
+proc noop() {}
+query echo(value: text) -> text { value }
+type Result = optional<text>;
+proc pick(preferred: text, fallback: Result,) -> text { return preferred; }
+proc accept(value: text,) {}

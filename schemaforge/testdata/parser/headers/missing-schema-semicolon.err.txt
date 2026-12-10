@@ -1,0 +1,2 @@
+span 26..32
+cause expected a semicolon after the schema name

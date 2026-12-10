@@ -1,0 +1,52 @@
+document {
+    dialect 1
+    schema {
+        name "members"
+        table {
+            name "Empty"
+        }
+        opaque {
+            name "Payload"
+        }
+        table {
+            name "Single"
+            field {
+                name "value"
+                named-type {
+                    name "Payload"
+                }
+            }
+        }
+        type {
+            name "Rank"
+            named-type {
+                name "i64"
+            }
+        }
+        table {
+            name "Item"
+            identity {
+                name "id"
+            }
+            field {
+                name "label"
+                named-type {
+                    name "text"
+                }
+            }
+            unique {
+                name "label"
+            }
+            field {
+                name "rank"
+                named-type {
+                    name "Rank"
+                }
+            }
+            unique {
+                name "rank"
+                name "label"
+            }
+        }
+    }
+}

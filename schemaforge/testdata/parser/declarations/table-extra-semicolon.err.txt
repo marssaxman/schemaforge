@@ -1,0 +1,2 @@
+span 37..38
+cause unexpected semicolon after the table declaration

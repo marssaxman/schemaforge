@@ -1,0 +1,2 @@
+span 11..11
+cause expected the schema declaration at end of input

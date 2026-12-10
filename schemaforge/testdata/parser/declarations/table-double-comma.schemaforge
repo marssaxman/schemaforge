@@ -1,0 +1,3 @@
+dialect 1;
+schema example;
+table T { x: i64,, y: i64 }

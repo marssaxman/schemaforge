@@ -1,0 +1,2 @@
+span 48..49
+cause expected a comma or closing brace after the identity name

@@ -1,0 +1,4 @@
+dialect 1;
+schema example;
+query sample() -> text { "first
+second" }

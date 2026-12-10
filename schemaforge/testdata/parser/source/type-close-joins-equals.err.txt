@@ -1,0 +1,2 @@
+span 63..65
+cause expected > to close the type, found the >= token

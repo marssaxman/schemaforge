@@ -1,0 +1,2 @@
+span 44..45
+cause expected a comma or closing brace after the record field

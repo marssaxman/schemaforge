@@ -1,0 +1,61 @@
+document {
+    dialect 1
+    schema {
+        name "shapes"
+        type {
+            name "Plain"
+            named-type {
+                name "text"
+            }
+        }
+        type {
+            name "Empty"
+            record-type
+        }
+        type {
+            name "Single"
+            record-type {
+                field {
+                    name "present"
+                    named-type {
+                        name "bool"
+                    }
+                }
+            }
+        }
+        type {
+            name "Nested"
+            record-type {
+                field {
+                    name "refs"
+                    optional-type {
+                        seq-type {
+                            ref-type {
+                                name "Ghost"
+                            }
+                        }
+                    }
+                }
+                field {
+                    name "state"
+                    enum-type {
+                        name "Hot"
+                        name "Cold"
+                    }
+                }
+            }
+        }
+        type {
+            name "Flag"
+            enum-type {
+                name "On"
+            }
+        }
+        type {
+            name "Unknown"
+            named-type {
+                name "Missing"
+            }
+        }
+    }
+}

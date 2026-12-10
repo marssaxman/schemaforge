@@ -1,0 +1,9 @@
+dialect 1;
+schema duplicates;
+
+opaque Shared;
+table Shared {
+  identity id,
+  id: i64,
+  unique (id, id)
+}

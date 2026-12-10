@@ -1,0 +1,3 @@
+dialect 1;
+schema example;
+proc f(x: i64 y: text) {}
