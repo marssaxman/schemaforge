@@ -3,8 +3,9 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use crate::ir::ast::Spanned;
 use crate::ir::kdl::{group, wrapper, Node};
 use crate::ir::schema::kdl::read::{
-    binding, field, id, name, parameters, plain_type, reference, result_type,
-    table,
+    binding, field, id, name, parameters, plain_type, read_compute,
+    read_filter, read_let, read_rows, read_selector, read_unique, reference,
+    result_type, table,
 };
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
 use crate::Error;
@@ -38,8 +39,14 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
         "record" => DeclKind::Record(node.children(field)?),
         "table" => DeclKind::Table(VectorLayout {
             slots: node.child(|raw| group(raw, "vector", field))?,
+            unique: node.children(|raw| read_unique(raw, "slot", Slot))?,
         }),
         "proc" => DeclKind::Proc {
+            transactional: node
+                .optional("transaction", |raw| {
+                    Node::named(raw, "transaction")?.plain(())
+                })?
+                .is_some(),
             parameters: node.child(parameters)?,
             result: node.optional("result", result_type)?,
             body: node.child(block)?,
@@ -67,6 +74,11 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
             table: node.child(table)?,
             inputs: node.children(slot_value)?,
         }),
+        "let" => Statement::Let(read_let(&mut node, value)?),
+        "update" => Statement::Update {
+            rows: read_rows(&mut node, value)?,
+            inputs: node.children(slot_value)?,
+        },
         "return" => {
             let result = if node.has_children() {
                 Some(node.child(value)?)
@@ -126,7 +138,8 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
             source: node.child(scan_source)?,
             projection: Box::new(node.child(projection)?),
         },
-        _ => return Err(node.error("unknown plan value")),
+        "count" => ValueKind::Count(read_rows(&mut node, value)?),
+        _ => ValueKind::Compute(read_compute(&mut node, value)?),
     };
     node.finish(Value { ty, kind })
 }
@@ -140,6 +153,13 @@ fn scan_source(raw: &KdlNode) -> Result<Spanned<ScanSource>, Error> {
 fn projection(raw: &KdlNode) -> Result<Spanned<Projection>, Error> {
     let mut node = Node::named(raw, "projection")?;
     let binding = node.optional("binding", binding)?;
+    let filter = read_filter(&mut node, value)?;
+    let maybe_one = node.optional("maybe-one", read_selector)?;
     let value = node.child(value)?;
-    node.finish(Projection { binding, value })
+    node.finish(Projection {
+        binding,
+        filter,
+        maybe_one,
+        value,
+    })
 }

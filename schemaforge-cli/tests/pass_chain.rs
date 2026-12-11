@@ -5,11 +5,46 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 
 use schemaforge::frontend::parse_ast_for_path;
-use schemaforge::ir::ast;
+use schemaforge::ir::{ast, logical, plan, schema};
 
 #[test]
 fn people_compiler_passes_match_goldens() {
     assert_pass_chain(&fixture("people"));
+}
+
+#[test]
+fn cataclysm_edit_round_trips_through_the_public_passes() {
+    let path = fixture("cataclysm").join("schema.schemaforge");
+    let ast =
+        parse_ast_for_path(&path, read(&path)).expect("parse Cataclysm source");
+    let schema = pass_stdout("resolve-schema", &ast::print_kdl(&ast));
+    let parsed =
+        schema::parse_kdl(&schema).expect("decode Cataclysm schema IR");
+    assert_eq!(schema::print_kdl(&parsed), schema);
+    let logical = pass_stdout("lower-logical", &schema);
+    let parsed =
+        logical::parse_kdl(&logical).expect("decode Cataclysm logical IR");
+    assert_eq!(logical::print_kdl(&parsed), logical);
+    let physical = pass_stdout("plan-scan", &logical);
+    let mut parsed =
+        plan::parse_kdl(&physical).expect("decode Cataclysm physical plan");
+    assert_eq!(plan::print_kdl(&parsed), physical);
+
+    let swap = parsed
+        .declarations
+        .iter_mut()
+        .find(|decl| decl.value.name.value == "swap")
+        .unwrap();
+    let plan::DeclKind::Proc { transactional, .. } = &mut swap.value.kind
+    else {
+        panic!("expected the swap proc");
+    };
+    assert!(*transactional);
+    *transactional = false;
+    let error = plan::parse_kdl(&plan::print_kdl(&parsed)).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("editing proc requires a transaction"));
 }
 
 fn assert_pass_chain(fixture: &Path) {

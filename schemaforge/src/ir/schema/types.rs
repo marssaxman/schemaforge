@@ -21,6 +21,7 @@ pub enum Type {
     Row(DeclId),
     Ref(DeclId),
     Seq(Box<Type>),
+    Optional(Box<Type>),
 }
 
 macro_rules! scalars {
@@ -91,7 +92,7 @@ pub struct Declaration<T = Type> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclKind<T = Type> {
     Record(Vec<Spanned<Field>>),
-    Table(Vec<Spanned<Field>>),
+    Table(Table),
     Proc {
         parameters: Vec<Spanned<Binding>>,
         result: Option<Spanned<Type>>,
@@ -119,9 +120,84 @@ pub struct Binding {
     pub ty: Spanned<Type>,
 }
 
+pub type Unique<K> = Spanned<Vec<Spanned<K>>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Table {
+    pub fields: Vec<Spanned<Field>>,
+    pub unique: Vec<Unique<FieldId>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Let<V> {
+    pub id: LocalId,
+    pub name: Name,
+    pub annotation: Option<Spanned<Type>>,
+    pub value: V,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rows<V> {
+    pub source: Box<Spanned<Scan>>,
+    pub filter: Option<Box<V>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Compute<V> {
+    Equal(Box<V>, Box<V>),
+    Or(Box<V>, Box<V>),
+    If(Box<V>, Box<V>, Box<V>),
+    Require(Box<V>),
+    QueryCall {
+        query: Spanned<DeclId>,
+        arguments: Vec<V>,
+    },
+}
+
+impl<V> Compute<V> {
+    pub(crate) fn try_map<U, E>(
+        &self,
+        mut map: impl FnMut(&V) -> Result<U, E>,
+    ) -> Result<Compute<U>, E> {
+        Ok(match self {
+            Self::Equal(a, b) => {
+                Compute::Equal(Box::new(map(a)?), Box::new(map(b)?))
+            }
+            Self::Or(a, b) => Compute::Or(Box::new(map(a)?), Box::new(map(b)?)),
+            Self::If(a, b, c) => Compute::If(
+                Box::new(map(a)?),
+                Box::new(map(b)?),
+                Box::new(map(c)?),
+            ),
+            Self::Require(value) => Compute::Require(Box::new(map(value)?)),
+            Self::QueryCall { query, arguments } => Compute::QueryCall {
+                query: query.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(map)
+                    .collect::<Result<_, _>>()?,
+            },
+        })
+    }
+
+    pub(crate) fn inputs(&self) -> Vec<&V> {
+        match self {
+            Self::Equal(a, b) | Self::Or(a, b) => vec![a, b],
+            Self::If(a, b, c) => vec![a, b, c],
+            Self::Require(value) => vec![value],
+            Self::QueryCall { arguments, .. } => arguments.iter().collect(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement<T = Type> {
+    Let(Let<Expr<T>>),
     Insert(Insert<T>),
+    Update {
+        rows: Rows<Expr<T>>,
+        fields: Vec<Spanned<Assignment<T>>>,
+    },
     Return(Option<Expr<T>>),
 }
 
@@ -141,15 +217,19 @@ pub enum ExprKind<T = Type> {
         field: Spanned<FieldId>,
     },
     Literal(Literal),
+    Compute(Compute<Expr<T>>),
     Construct {
         record: Spanned<DeclId>,
         fields: Vec<Spanned<Assignment<T>>>,
     },
     Select {
-        source: Spanned<Scan>,
+        source: Box<Spanned<Scan>>,
+        filter: Option<Box<Expr<T>>>,
+        maybe_one: Option<Spanned<()>>,
         projection: Box<Expr<T>>,
         terminal_span: Option<Range<usize>>,
     },
+    Count(Rows<Expr<T>>),
     Insert(Insert<T>),
 }
 

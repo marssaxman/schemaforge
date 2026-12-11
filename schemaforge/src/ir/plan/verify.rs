@@ -3,10 +3,11 @@ use std::collections::{HashMap, HashSet};
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, Diagnostic, Field, Literal, LocalId, Scalar, Type,
+    Binding, DeclId, Diagnostic, Field, Literal, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
+use crate::passes::resolve_schema::compute_type;
 
 /// Check physical addresses, typed values, and operation signatures.
 pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
@@ -14,9 +15,10 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
             DeclKind::Table(layout) => DataKind::Table(&layout.slots),
-            DeclKind::Proc { .. } | DeclKind::Query { .. } => {
-                DataKind::Operation
-            }
+            DeclKind::Proc { .. } => DataKind::Operation,
+            DeclKind::Query {
+                parameters, result, ..
+            } => DataKind::Query(parameters, result),
         };
         Entry {
             id: decl.value.id,
@@ -24,7 +26,20 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
             kind,
         }
     }))?;
-    let verifier = Verifier { catalog };
+    let constrained = plan
+        .declarations
+        .iter()
+        .filter_map(|decl| match &decl.value.kind {
+            DeclKind::Table(layout) if !layout.unique.is_empty() => {
+                Some(decl.value.id)
+            }
+            _ => None,
+        })
+        .collect();
+    let verifier = Verifier {
+        catalog,
+        constrained,
+    };
     for decl in &plan.declarations {
         verifier.declaration(&decl.value.kind)?;
     }
@@ -33,11 +48,12 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
 
 struct Verifier<'a> {
     catalog: Catalog<'a>,
+    constrained: HashSet<DeclId>,
 }
 
 #[derive(Default)]
-struct Scope<'a> {
-    bindings: HashMap<LocalId, &'a Binding>,
+struct Scope {
+    bindings: HashMap<LocalId, Binding>,
     used: HashSet<LocalId>,
 }
 
@@ -54,6 +70,19 @@ impl Verifier<'_> {
                         &field.value.name.span,
                     ));
                 }
+                for clause in &layout.unique {
+                    if clause.value.is_empty() {
+                        return Err(Diagnostic::new(
+                            "a unique constraint needs a slot",
+                            &clause.span,
+                        ));
+                    }
+                    for slot in &clause.value {
+                        let field = field_at_slot(&layout.slots, slot)?;
+                        self.catalog
+                            .equality_type(&field.ty.value, &slot.span)?;
+                    }
+                }
                 Ok(())
             }
             DeclKind::Query {
@@ -66,10 +95,21 @@ impl Verifier<'_> {
                 self.result(body, result, &mut scope)
             }
             DeclKind::Proc {
+                transactional,
                 parameters,
                 result,
                 body,
             } => {
+                if !transactional
+                    && requires_transaction(&body.value, |id| {
+                        self.constrained.contains(&id)
+                    })
+                {
+                    return Err(Diagnostic::new(
+                        "editing proc requires a transaction",
+                        &body.span,
+                    ));
+                }
                 let mut scope = self.parameters(parameters)?;
                 if let Some(result) = result {
                     self.catalog.valid_type(&result.value, &result.span)?;
@@ -77,6 +117,33 @@ impl Verifier<'_> {
                 let mut returned = false;
                 for statement in &body.value {
                     match &statement.value {
+                        Statement::Let(local) => {
+                            self.value(&local.value, &mut scope)?;
+                            if let Some(ty) = &local.annotation {
+                                self.catalog.expect_type(
+                                    &ty.value,
+                                    &local.value.value.ty,
+                                    &local.value.span,
+                                )?;
+                            }
+                            scope.bind(&Spanned {
+                                value: Binding {
+                                    id: local.id,
+                                    name: local.name.clone(),
+                                    ty: Spanned::new(
+                                        local.value.value.ty.clone(),
+                                    ),
+                                },
+                                span: statement.span.clone(),
+                            })?;
+                        }
+                        Statement::Update { rows, inputs } => {
+                            let table = &rows.source.value.table;
+                            self.enter_rows(&rows.source, &mut scope)?;
+                            self.filter(&rows.filter, &mut scope)?;
+                            self.writes(table, inputs, &mut scope, false)?;
+                            scope.leave_row(rows.source.value.binding.as_ref());
+                        }
                         Statement::Append(append) => {
                             self.append(append, &mut scope)?
                         }
@@ -106,10 +173,10 @@ impl Verifier<'_> {
         }
     }
 
-    fn parameters<'a>(
+    fn parameters(
         &self,
-        parameters: &'a [Spanned<Binding>],
-    ) -> Result<Scope<'a>, Diagnostic> {
+        parameters: &[Spanned<Binding>],
+    ) -> Result<Scope, Diagnostic> {
         let mut scope = Scope::default();
         let mut names = HashSet::new();
         for param in parameters {
@@ -126,11 +193,11 @@ impl Verifier<'_> {
         Ok(scope)
     }
 
-    fn result<'a>(
+    fn result(
         &self,
-        value: &'a ValueOp,
+        value: &ValueOp,
         result: &Spanned<Type>,
-        scope: &mut Scope<'a>,
+        scope: &mut Scope,
     ) -> Result<(), Diagnostic> {
         self.value(value, scope)?;
         self.catalog
@@ -138,15 +205,30 @@ impl Verifier<'_> {
             .map_err(|err| err.with_related(&result.span))
     }
 
-    fn append<'a>(
+    fn append(
         &self,
-        append: &'a Append,
-        scope: &mut Scope<'a>,
+        append: &Append,
+        scope: &mut Scope,
     ) -> Result<(), Diagnostic> {
-        let fields =
-            self.catalog.table(append.table.value, &append.table.span)?;
+        self.writes(&append.table, &append.inputs, scope, true)
+    }
+
+    fn writes(
+        &self,
+        table: &Spanned<DeclId>,
+        inputs: &[Spanned<SlotValue>],
+        scope: &mut Scope,
+        complete: bool,
+    ) -> Result<(), Diagnostic> {
+        let fields = self.catalog.table(table.value, &table.span)?;
+        if !complete && inputs.is_empty() {
+            return Err(Diagnostic::new(
+                "an update needs a slot assignment",
+                &table.span,
+            ));
+        }
         let mut seen = HashMap::new();
-        for input in &append.inputs {
+        for input in inputs {
             let slot = &input.value.slot;
             let field = field_at_slot(fields, slot)?;
             if let Some(previous) = seen.insert(slot.value, &slot.span) {
@@ -158,22 +240,74 @@ impl Verifier<'_> {
             }
             self.result(&input.value.value, &field.ty, scope)?;
         }
-        if seen.len() != fields.len() {
+        if complete && seen.len() != fields.len() {
             return Err(Diagnostic::new(
                 "append must supply every layout slot",
-                &append.table.span,
+                &table.span,
             ));
         }
         Ok(())
     }
 
-    fn value<'a>(
+    fn enter_rows(
         &self,
-        op: &'a ValueOp,
-        scope: &mut Scope<'a>,
+        source: &Spanned<Scan>,
+        scope: &mut Scope,
     ) -> Result<(), Diagnostic> {
+        let table = &source.value.table;
+        self.catalog.table(table.value, &table.span)?;
+        if let Some(binding) = &source.value.binding {
+            self.catalog.expect_type(
+                &Type::Row(table.value),
+                &binding.value.ty.value,
+                &binding.span,
+            )?;
+            scope.bind(binding)?;
+        }
+        Ok(())
+    }
+
+    fn filter(
+        &self,
+        input: &Option<Box<ValueOp>>,
+        scope: &mut Scope,
+    ) -> Result<(), Diagnostic> {
+        if let Some(filter) = input {
+            self.value(filter, scope)?;
+            self.catalog.expect_type(
+                &Type::Scalar(Scalar::Bool),
+                &filter.value.ty,
+                &filter.span,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn value(&self, op: &ValueOp, scope: &mut Scope) -> Result<(), Diagnostic> {
         let ty = &op.value.ty;
         match &op.value.kind {
+            ValueKind::Compute(compute) => {
+                for input in compute.inputs() {
+                    self.value(input, scope)?;
+                }
+                let expected = compute_type(
+                    &self.catalog,
+                    compute,
+                    |value| (&value.value.ty, &value.span),
+                    &op.span,
+                )?;
+                self.catalog.expect_type(&expected, ty, &op.span)
+            }
+            ValueKind::Count(rows) => {
+                self.enter_rows(&rows.source, scope)?;
+                self.filter(&rows.filter, scope)?;
+                scope.leave_row(rows.source.value.binding.as_ref());
+                self.catalog.expect_type(
+                    &Type::Scalar(Scalar::U64),
+                    ty,
+                    &op.span,
+                )
+            }
             ValueKind::Local(id) => {
                 let bound = scope.bindings.get(id).ok_or_else(|| {
                     Diagnostic::new(
@@ -272,33 +406,40 @@ impl Verifier<'_> {
                     )?;
                     scope.bind(binding)?;
                 }
+                self.filter(&projection.value.filter, scope)?;
                 self.value(&projection.value.value, scope)?;
                 if let Some(binding) = &projection.value.binding {
                     scope.bindings.remove(&binding.value.id);
                 }
                 let element = projection.value.value.value.ty.clone();
-                self.catalog.expect_type(
-                    &Type::Seq(Box::new(element)),
-                    ty,
-                    &op.span,
-                )
+                let element = Box::new(element);
+                let expected = if projection.value.maybe_one.is_some() {
+                    Type::Optional(element)
+                } else {
+                    Type::Seq(element)
+                };
+                self.catalog.expect_type(&expected, ty, &op.span)
             }
         }
     }
 }
 
-impl<'a> Scope<'a> {
-    fn bind(
-        &mut self,
-        binding: &'a Spanned<Binding>,
-    ) -> Result<(), Diagnostic> {
+impl Scope {
+    fn leave_row(&mut self, binding: Option<&Spanned<Binding>>) {
+        if let Some(binding) = binding {
+            self.bindings.remove(&binding.value.id);
+        }
+    }
+
+    fn bind(&mut self, binding: &Spanned<Binding>) -> Result<(), Diagnostic> {
         if !self.used.insert(binding.value.id) {
             return Err(Diagnostic::new(
                 "duplicate local ID in operation",
                 &binding.span,
             ));
         }
-        self.bindings.insert(binding.value.id, &binding.value);
+        self.bindings
+            .insert(binding.value.id, binding.value.clone());
         Ok(())
     }
 }

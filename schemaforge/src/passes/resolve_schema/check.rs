@@ -3,8 +3,8 @@ use std::ops::Range;
 
 use crate::ir::ast::Spanned;
 
-use super::catalog::{find_field, Catalog, DataKind, Entry};
-use super::types::*;
+use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
+use crate::ir::schema::*;
 
 trait TypeSlot {
     fn recorded(&self) -> Option<&Type>;
@@ -22,13 +22,11 @@ impl TypeSlot for Type {
     }
 }
 
-pub(crate) fn check_types(
-    schema: &SchemaIr<()>,
-) -> Result<SchemaIr, Diagnostic> {
+pub fn check_types(schema: &SchemaIr<()>) -> Result<SchemaIr, Diagnostic> {
     Checker::new(schema)?.run()
 }
 
-pub(super) fn verify_types(schema: &SchemaIr) -> Result<(), Diagnostic> {
+pub(crate) fn verify_types(schema: &SchemaIr) -> Result<(), Diagnostic> {
     Checker::new(schema)?.run().map(drop)
 }
 
@@ -48,10 +46,11 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         let catalog = Catalog::new(schema.declarations.iter().map(|decl| {
             let kind = match &decl.value.kind {
                 DeclKind::Record(fields) => DataKind::Record(fields),
-                DeclKind::Table(fields) => DataKind::Table(fields),
-                DeclKind::Proc { .. } | DeclKind::Query { .. } => {
-                    DataKind::Operation
-                }
+                DeclKind::Table(table) => DataKind::Table(&table.fields),
+                DeclKind::Proc { .. } => DataKind::Operation,
+                DeclKind::Query {
+                    parameters, result, ..
+                } => DataKind::Query(parameters, result),
             };
             Entry {
                 id: decl.value.id,
@@ -79,7 +78,10 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     fn check_declarations(&self) -> Result<(), Diagnostic> {
         for decl in &self.schema.declarations {
             match &decl.value.kind {
-                DeclKind::Record(_) | DeclKind::Table(_) => {}
+                DeclKind::Record(_) => {}
+                DeclKind::Table(table) => {
+                    self.catalog.check_unique(&table.fields, &table.unique)?
+                }
                 DeclKind::Proc {
                     parameters, result, ..
                 } => {
@@ -192,6 +194,59 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         locals: &mut Locals,
     ) -> Result<Spanned<Statement>, Diagnostic> {
         let value = match &stmt.value {
+            Statement::Let(binding) => {
+                let expected = binding.annotation.as_ref().map(|ty| &ty.value);
+                let value =
+                    self.expression(&binding.value, expected, locals)?;
+                let ty = binding
+                    .annotation
+                    .clone()
+                    .unwrap_or_else(|| Spanned::new(value.value.ty.clone()));
+                locals.enter(&copy_span(
+                    stmt,
+                    Binding {
+                        id: binding.id,
+                        name: binding.name.clone(),
+                        ty,
+                    },
+                ))?;
+                Statement::Let(Let {
+                    id: binding.id,
+                    name: binding.name.clone(),
+                    annotation: binding.annotation.clone(),
+                    value,
+                })
+            }
+            Statement::Update { rows, fields } => {
+                if fields.is_empty() {
+                    return Err(Diagnostic::new(
+                        "an update needs a field assignment",
+                        &stmt.span,
+                    ));
+                }
+                let source = &rows.source;
+                let members = self.catalog.table(
+                    source.value.table.value,
+                    &source.value.table.span,
+                )?;
+                self.enter_row(source, locals)?;
+                let filter = self.filter(&rows.filter, locals)?;
+                let fields = self.assignments(
+                    members,
+                    fields,
+                    &source.span,
+                    locals,
+                    false,
+                )?;
+                self.leave_row(source, locals);
+                Statement::Update {
+                    rows: Rows {
+                        source: source.clone(),
+                        filter,
+                    },
+                    fields,
+                }
+            }
             Statement::Insert(insert) => {
                 Statement::Insert(self.insert(insert, locals)?)
             }
@@ -261,8 +316,8 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             ExprKind::Construct { record, fields } => {
                 let members =
                     self.catalog.record(record.value, &record.span)?;
-                let fields =
-                    self.assignments(members, fields, &expr.span, locals)?;
+                let fields = self
+                    .assignments(members, fields, &expr.span, locals, true)?;
                 (
                     Type::Named(record.value),
                     ExprKind::Construct {
@@ -271,34 +326,54 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     },
                 )
             }
+            ExprKind::Compute(compute) => {
+                let compute = self.compute(compute, locals)?;
+                let ty = compute_type(
+                    &self.catalog,
+                    &compute,
+                    |value| (&value.value.ty, &value.span),
+                    &expr.span,
+                )?;
+                (ty, ExprKind::Compute(compute))
+            }
             ExprKind::Select {
                 source,
+                filter,
+                maybe_one,
                 projection,
                 terminal_span,
             } => {
-                self.catalog.table(
-                    source.value.table.value,
-                    &source.value.table.span,
-                )?;
-                if let Some(binding) = &source.value.binding {
-                    self.catalog.expect_type(
-                        &Type::Row(source.value.table.value),
-                        &binding.value.ty.value,
-                        &binding.span,
-                    )?;
-                    locals.enter(binding)?;
-                }
+                self.enter_row(source, locals)?;
+                let filter = self.filter(filter, locals)?;
                 let projection = self.expression(projection, None, locals)?;
-                if let Some(binding) = &source.value.binding {
-                    locals.visible.remove(&binding.value.id);
-                }
+                self.leave_row(source, locals);
+                let element = Box::new(projection.value.ty.clone());
+                let ty = if maybe_one.is_some() {
+                    Type::Optional(element)
+                } else {
+                    Type::Seq(element)
+                };
                 (
-                    Type::Seq(Box::new(projection.value.ty.clone())),
+                    ty,
                     ExprKind::Select {
                         source: source.clone(),
+                        filter,
+                        maybe_one: maybe_one.clone(),
                         projection: Box::new(projection),
                         terminal_span: terminal_span.clone(),
                     },
+                )
+            }
+            ExprKind::Count(rows) => {
+                self.enter_row(&rows.source, locals)?;
+                let filter = self.filter(&rows.filter, locals)?;
+                self.leave_row(&rows.source, locals);
+                (
+                    Type::Scalar(Scalar::U64),
+                    ExprKind::Count(Rows {
+                        source: rows.source.clone(),
+                        filter,
+                    }),
                 )
             }
             ExprKind::Insert(insert) => {
@@ -314,6 +389,108 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             self.catalog.expect_type(&ty, recorded, &expr.span)?;
         }
         Ok(copy_span(expr, Expression { ty, kind }))
+    }
+
+    fn enter_row(
+        &self,
+        source: &Spanned<Scan>,
+        locals: &mut Locals,
+    ) -> Result<(), Diagnostic> {
+        let table = &source.value.table;
+        self.catalog.table(table.value, &table.span)?;
+        if let Some(binding) = &source.value.binding {
+            self.catalog.expect_type(
+                &Type::Row(table.value),
+                &binding.value.ty.value,
+                &binding.span,
+            )?;
+            locals.enter(binding)?;
+        }
+        Ok(())
+    }
+
+    fn leave_row(&self, source: &Spanned<Scan>, locals: &mut Locals) {
+        if let Some(binding) = &source.value.binding {
+            locals.visible.remove(&binding.value.id);
+        }
+    }
+
+    fn filter(
+        &self,
+        filter: &Option<Box<Expr<T>>>,
+        locals: &mut Locals,
+    ) -> Result<Option<Box<Expr>>, Diagnostic> {
+        filter
+            .as_ref()
+            .map(|expr| {
+                self.expression(expr, Some(&Type::Scalar(Scalar::Bool)), locals)
+                    .map(Box::new)
+            })
+            .transpose()
+    }
+
+    fn compute(
+        &self,
+        compute: &Compute<Expr<T>>,
+        locals: &mut Locals,
+    ) -> Result<Compute<Expr>, Diagnostic> {
+        let boolean = Type::Scalar(Scalar::Bool);
+        Ok(match compute {
+            Compute::Equal(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::Equal(Box::new(a), Box::new(b))
+            }
+            Compute::Or(a, b) => Compute::Or(
+                Box::new(self.expression(a, Some(&boolean), locals)?),
+                Box::new(self.expression(b, Some(&boolean), locals)?),
+            ),
+            Compute::If(test, yes, no) => {
+                let test = self.expression(test, Some(&boolean), locals)?;
+                let (yes, no) = self.common_type(yes, no, locals)?;
+                Compute::If(Box::new(test), Box::new(yes), Box::new(no))
+            }
+            Compute::Require(value) => Compute::Require(Box::new(
+                self.expression(value, None, locals)?,
+            )),
+            Compute::QueryCall { query, arguments } => {
+                let (parameters, _) =
+                    self.catalog.query(query, arguments.len())?;
+                let arguments = arguments
+                    .iter()
+                    .zip(parameters)
+                    .map(|(value, param)| {
+                        self.expression(
+                            value,
+                            Some(&param.value.ty.value),
+                            locals,
+                        )
+                    })
+                    .collect::<Result<_, _>>()?;
+                Compute::QueryCall {
+                    query: query.clone(),
+                    arguments,
+                }
+            }
+        })
+    }
+
+    fn common_type(
+        &self,
+        a: &Expr<T>,
+        b: &Expr<T>,
+        locals: &mut Locals,
+    ) -> Result<(Expr, Expr), Diagnostic> {
+        if matches!(a.value.kind, ExprKind::Literal(_))
+            && !matches!(b.value.kind, ExprKind::Literal(_))
+        {
+            let b = self.expression(b, None, locals)?;
+            let a = self.expression(a, Some(&b.value.ty), locals)?;
+            Ok((a, b))
+        } else {
+            let a = self.expression(a, None, locals)?;
+            let b = self.expression(b, Some(&a.value.ty), locals)?;
+            Ok((a, b))
+        }
     }
 
     fn literal_type(
@@ -366,6 +543,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 &insert.fields,
                 &insert.table.span,
                 locals,
+                true,
             )?,
         })
     }
@@ -376,6 +554,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         assignments: &[Spanned<Assignment<T>>],
         span: &Option<Range<usize>>,
         locals: &mut Locals,
+        complete: bool,
     ) -> Result<Vec<Spanned<Assignment>>, Diagnostic> {
         let mut seen = HashMap::new();
         let mut fields = Vec::new();
@@ -412,7 +591,9 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             ));
         }
         if let Some(missing) = members.iter().find(|field| {
-            !field.value.identity && !seen.contains_key(&field.value.id)
+            complete
+                && !field.value.identity
+                && !seen.contains_key(&field.value.id)
         }) {
             return Err(Diagnostic::new(
                 format!("missing initializer for {}", missing.value.name.value),
@@ -442,4 +623,55 @@ fn copy_span<T, U>(original: &Spanned<T>, value: U) -> Spanned<U> {
         value,
         span: original.span.clone(),
     }
+}
+
+type Span = Option<Range<usize>>;
+
+pub(crate) fn compute_type<'b, V: 'b>(
+    catalog: &Catalog,
+    compute: &'b Compute<V>,
+    type_and_span: impl Fn(&'b V) -> (&'b Type, &'b Span),
+    span: &Span,
+) -> Result<Type, Diagnostic> {
+    let boolean = Type::Scalar(Scalar::Bool);
+    let check = |expected: &Type, value: &'b V| {
+        let (actual, span) = type_and_span(value);
+        catalog.expect_type(expected, actual, span)
+    };
+    Ok(match compute {
+        Compute::Equal(a, b) => {
+            let (ty, span) = type_and_span(a);
+            catalog.equality_type(ty, span)?;
+            check(ty, b)?;
+            boolean
+        }
+        Compute::Or(a, b) => {
+            check(&boolean, a)?;
+            check(&boolean, b)?;
+            boolean
+        }
+        Compute::If(test, yes, no) => {
+            check(&boolean, test)?;
+            let (ty, _) = type_and_span(yes);
+            check(ty, no)?;
+            ty.clone()
+        }
+        Compute::Require(value) => {
+            let (ty, _) = type_and_span(value);
+            let Type::Optional(element) = ty else {
+                return Err(Diagnostic::new(
+                    "require expects an optional value",
+                    span,
+                ));
+            };
+            *element.clone()
+        }
+        Compute::QueryCall { query, arguments } => {
+            let (parameters, result) = catalog.query(query, arguments.len())?;
+            for (argument, parameter) in arguments.iter().zip(parameters) {
+                check(&parameter.value.ty.value, argument)?;
+            }
+            result.value.clone()
+        }
+    })
 }

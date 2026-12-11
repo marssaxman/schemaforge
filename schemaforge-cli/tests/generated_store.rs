@@ -8,6 +8,11 @@ fn people_runs_in_a_generated_rust_store() {
     build_and_run_host("people");
 }
 
+#[test]
+fn cataclysm_swaps_two_occupied_squares() {
+    build_and_run_host("cataclysm");
+}
+
 fn build_and_run_host(scenario: &str) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/end-to-end")

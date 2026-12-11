@@ -3,27 +3,37 @@
 use std::collections::HashMap;
 
 use crate::ir::ast::Spanned;
-use crate::ir::schema::{DeclId, Diagnostic, FieldId, Type};
+use crate::ir::schema::{DeclId, Diagnostic, FieldId, Let, Rows, Type};
 use crate::ir::{logical, plan};
 
 pub fn run(input: &logical::LogicalIr) -> Result<plan::PlanIr, Diagnostic> {
     logical::verify(input)?;
 
-    let layouts = input
-        .declarations
-        .iter()
-        .filter_map(|decl| {
-            let logical::DeclKind::Table(fields) = &decl.value.kind else {
-                return None;
-            };
-            Some((
+    let mut layouts = HashMap::new();
+    for decl in &input.declarations {
+        if let logical::DeclKind::Table(table) = &decl.value.kind {
+            let slots = &table.fields;
+            let unique = table
+                .unique
+                .iter()
+                .map(|clause| {
+                    let keys = clause
+                        .value
+                        .iter()
+                        .map(|field| slot_in(slots, field))
+                        .collect::<Result<_, _>>()?;
+                    Ok(at(clause, keys))
+                })
+                .collect::<Result<_, Diagnostic>>()?;
+            layouts.insert(
                 decl.value.id,
                 plan::VectorLayout {
-                    slots: fields.clone(),
+                    slots: slots.clone(),
+                    unique,
                 },
-            ))
-        })
-        .collect();
+            );
+        }
+    }
     let planner = Planner { layouts };
     let output = plan::PlanIr {
         name: input.name.clone(),
@@ -63,8 +73,12 @@ impl Planner {
                     .value
                     .iter()
                     .map(|stmt| self.statement(stmt))
-                    .collect::<Result<_, _>>()?;
+                    .collect::<Result<Vec<_>, _>>()?;
                 plan::DeclKind::Proc {
+                    transactional: plan::requires_transaction(
+                        &statements,
+                        |id| !self.layouts[&id].unique.is_empty(),
+                    ),
                     parameters: parameters.clone(),
                     result: result.clone(),
                     body: at(body, statements),
@@ -95,22 +109,23 @@ impl Planner {
         input: &Spanned<logical::Statement>,
     ) -> Result<Spanned<plan::Statement>, Diagnostic> {
         let stmt = match &input.value {
+            logical::Statement::Let(binding) => plan::Statement::Let(Let {
+                id: binding.id,
+                name: binding.name.clone(),
+                annotation: binding.annotation.clone(),
+                value: self.value(&binding.value)?,
+            }),
+            logical::Statement::Update { rows, fields } => {
+                plan::Statement::Update {
+                    rows: self.rows(rows)?,
+                    inputs: self
+                        .writes(rows.source.value.table.value, fields)?,
+                }
+            }
             logical::Statement::Insert(insert) => {
-                let inputs = insert
-                    .fields
-                    .iter()
-                    .map(|assignment| {
-                        let slot = self.slot(
-                            insert.table.value,
-                            &assignment.value.field,
-                        )?;
-                        let value = self.value(&assignment.value.value)?;
-                        Ok(at(assignment, plan::SlotValue { slot, value }))
-                    })
-                    .collect::<Result<_, Diagnostic>>()?;
                 plan::Statement::Append(plan::Append {
                     table: insert.table.clone(),
-                    inputs,
+                    inputs: self.writes(insert.table.value, &insert.fields)?,
                 })
             }
             logical::Statement::Return(value) => plan::Statement::Return(
@@ -143,7 +158,10 @@ impl Planner {
                 }).collect::<Result<_, Diagnostic>>()?;
                 plan::ValueKind::Construct { record: record.clone(), fields }
             }
-            logical::ValueKind::Collect(stream) => self.scan(stream)?,
+            logical::ValueKind::Collect(stream) => self.scan(stream, None)?,
+            logical::ValueKind::MaybeOne { input, selector } => self.scan(input, Some(selector.clone()))?,
+            logical::ValueKind::Count(rows) => plan::ValueKind::Count(self.rows(rows)?),
+            logical::ValueKind::Compute(compute) => plan::ValueKind::Compute(compute.try_map(|value| self.value(value))?),
             logical::ValueKind::Insert(_) => return Err(Diagnostic::new(
                 "the vector scan planner does not support value-producing inserts", &input.span,
             )),
@@ -160,10 +178,12 @@ impl Planner {
     fn scan(
         &self,
         stream: &Spanned<logical::Stream>,
+        maybe_one: Option<Spanned<()>>,
     ) -> Result<plan::ValueKind, Diagnostic> {
         let logical::Stream::Project {
             input,
             binding,
+            filter,
             value,
         } = &stream.value
         else {
@@ -186,10 +206,47 @@ impl Planner {
                 stream,
                 plan::Projection {
                     binding: binding.clone(),
+                    filter: self.filter(filter)?,
+                    maybe_one,
                     value: self.value(value)?,
                 },
             )),
         })
+    }
+
+    fn rows(
+        &self,
+        rows: &Rows<logical::ValueOp>,
+    ) -> Result<Rows<plan::ValueOp>, Diagnostic> {
+        Ok(Rows {
+            source: rows.source.clone(),
+            filter: self.filter(&rows.filter)?,
+        })
+    }
+
+    fn filter(
+        &self,
+        input: &Option<Box<logical::ValueOp>>,
+    ) -> Result<Option<Box<plan::ValueOp>>, Diagnostic> {
+        input
+            .as_ref()
+            .map(|value| self.value(value).map(Box::new))
+            .transpose()
+    }
+
+    fn writes(
+        &self,
+        table: DeclId,
+        fields: &[Spanned<logical::FieldValue>],
+    ) -> Result<Vec<Spanned<plan::SlotValue>>, Diagnostic> {
+        fields
+            .iter()
+            .map(|assignment| {
+                let slot = self.slot(table, &assignment.value.field)?;
+                let value = self.value(&assignment.value.value)?;
+                Ok(at(assignment, plan::SlotValue { slot, value }))
+            })
+            .collect()
     }
 
     fn slot(
@@ -197,26 +254,27 @@ impl Planner {
         table: DeclId,
         field: &Spanned<FieldId>,
     ) -> Result<Spanned<plan::Slot>, Diagnostic> {
-        let index = self
-            .layouts
-            .get(&table)
-            .and_then(|layout| {
-                layout
-                    .slots
-                    .iter()
-                    .position(|item| item.value.id == field.value)
-            })
-            .ok_or_else(|| {
-                Diagnostic::new(
-                    "field has no slot in the table layout",
-                    &field.span,
-                )
-            })?;
-        let index = u32::try_from(index).map_err(|_| {
-            Diagnostic::new("table layout exceeds the slot range", &field.span)
-        })?;
-        Ok(at(field, plan::Slot(index)))
+        slot_in(&self.layouts[&table].slots, field)
     }
+}
+
+fn slot_in(
+    fields: &[Spanned<crate::ir::schema::Field>],
+    field: &Spanned<FieldId>,
+) -> Result<Spanned<plan::Slot>, Diagnostic> {
+    let index = fields
+        .iter()
+        .position(|item| item.value.id == field.value)
+        .ok_or_else(|| {
+            Diagnostic::new(
+                "field has no slot in the table layout",
+                &field.span,
+            )
+        })?;
+    let index = u32::try_from(index).map_err(|_| {
+        Diagnostic::new("table layout exceeds the slot range", &field.span)
+    })?;
+    Ok(at(field, plan::Slot(index)))
 }
 
 fn at<T, U>(input: &Spanned<T>, value: U) -> Spanned<U> {

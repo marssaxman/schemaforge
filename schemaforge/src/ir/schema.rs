@@ -5,20 +5,16 @@
 //! without relying on names or positions in the serialized IR. Source byte
 //! ranges are optional so fixtures can omit them.
 
-pub(super) mod catalog;
-mod check;
-mod effects;
+pub(crate) mod catalog;
 pub(super) mod kdl;
 pub mod prototype;
 mod types;
 
-pub(crate) use check::check_types;
-pub(crate) use effects::check_effects;
 pub use kdl::{parse_kdl, print_kdl};
 pub use types::*;
 
 /// Verify the invariants required by logical lowering.
 pub fn verify(schema: &SchemaIr) -> Result<(), Diagnostic> {
-    check::verify_types(schema)?;
-    check_effects(schema)
+    crate::passes::resolve_schema::verify_types(schema)?;
+    crate::passes::resolve_schema::check_effects(schema)
 }

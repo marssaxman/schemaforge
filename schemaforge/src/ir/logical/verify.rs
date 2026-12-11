@@ -4,10 +4,11 @@ use std::ops::Range;
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, Diagnostic, Field, Literal, LocalId, Scalar, Type,
+    Binding, Diagnostic, Field, Literal, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
+use crate::passes::resolve_schema::compute_type;
 
 type Span = Option<Range<usize>>;
 
@@ -16,10 +17,11 @@ pub fn verify(ir: &LogicalIr) -> Result<(), Diagnostic> {
     let catalog = Catalog::new(ir.declarations.iter().map(|decl| {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
-            DeclKind::Table(fields) => DataKind::Table(fields),
-            DeclKind::Proc { .. } | DeclKind::Query { .. } => {
-                DataKind::Operation
-            }
+            DeclKind::Table(table) => DataKind::Table(&table.fields),
+            DeclKind::Proc { .. } => DataKind::Operation,
+            DeclKind::Query {
+                parameters, result, ..
+            } => DataKind::Query(parameters, result),
         };
         Entry {
             id: decl.value.id,
@@ -39,8 +41,8 @@ struct Verifier<'a> {
 }
 
 #[derive(Default)]
-struct Scope<'a> {
-    visible: HashMap<LocalId, &'a Binding>,
+struct Scope {
+    visible: HashMap<LocalId, Binding>,
     used: HashSet<LocalId>,
 }
 
@@ -56,7 +58,10 @@ impl Verifier<'_> {
         decl: &Spanned<Declaration>,
     ) -> Result<(), Diagnostic> {
         match &decl.value.kind {
-            DeclKind::Record(_) | DeclKind::Table(_) => Ok(()),
+            DeclKind::Record(_) => Ok(()),
+            DeclKind::Table(table) => {
+                self.catalog.check_unique(&table.fields, &table.unique)
+            }
             DeclKind::Proc {
                 parameters,
                 result,
@@ -69,6 +74,46 @@ impl Verifier<'_> {
                 let mut returns = false;
                 for stmt in &body.value {
                     match &stmt.value {
+                        Statement::Let(local) => {
+                            self.value(
+                                &local.value,
+                                &mut scope,
+                                Context::Mutable,
+                            )?;
+                            if let Some(ty) = &local.annotation {
+                                self.catalog.expect_type(
+                                    &ty.value,
+                                    &local.value.value.ty,
+                                    &local.value.span,
+                                )?;
+                            }
+                            scope.bind(&Spanned {
+                                value: Binding {
+                                    id: local.id,
+                                    name: local.name.clone(),
+                                    ty: Spanned::new(
+                                        local.value.value.ty.clone(),
+                                    ),
+                                },
+                                span: stmt.span.clone(),
+                            })?;
+                        }
+                        Statement::Update { rows, fields } => {
+                            let table = &rows.source.value.table;
+                            let members =
+                                self.catalog.table(table.value, &table.span)?;
+                            self.enter_rows(&rows.source, &mut scope)?;
+                            self.filter(&rows.filter, &mut scope)?;
+                            self.initializers(
+                                members,
+                                fields,
+                                &table.span,
+                                &mut scope,
+                                Context::ReadOnly,
+                                false,
+                            )?;
+                            scope.leave_row(rows.source.value.binding.as_ref());
+                        }
                         Statement::Insert(insert) => {
                             self.insert(insert, &mut scope)?;
                         }
@@ -123,10 +168,10 @@ impl Verifier<'_> {
         }
     }
 
-    fn parameters<'a>(
+    fn parameters(
         &self,
-        parameters: &'a [Spanned<Binding>],
-    ) -> Result<Scope<'a>, Diagnostic> {
+        parameters: &[Spanned<Binding>],
+    ) -> Result<Scope, Diagnostic> {
         let mut scope = Scope::default();
         for param in parameters {
             self.catalog
@@ -136,14 +181,70 @@ impl Verifier<'_> {
         Ok(scope)
     }
 
-    fn value<'a>(
+    fn enter_rows(
         &self,
-        value: &'a ValueOp,
-        scope: &mut Scope<'a>,
+        source: &Spanned<Scan>,
+        scope: &mut Scope,
+    ) -> Result<(), Diagnostic> {
+        let table = &source.value.table;
+        self.catalog.table(table.value, &table.span)?;
+        if let Some(binding) = &source.value.binding {
+            self.catalog.expect_type(
+                &Type::Row(table.value),
+                &binding.value.ty.value,
+                &binding.span,
+            )?;
+            scope.bind(binding)?;
+        }
+        Ok(())
+    }
+
+    fn filter(
+        &self,
+        input: &Option<Box<ValueOp>>,
+        scope: &mut Scope,
+    ) -> Result<(), Diagnostic> {
+        if let Some(filter) = input {
+            self.value(filter, scope, Context::ReadOnly)?;
+            self.catalog.expect_type(
+                &Type::Scalar(Scalar::Bool),
+                &filter.value.ty,
+                &filter.span,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn value(
+        &self,
+        value: &ValueOp,
+        scope: &mut Scope,
         context: Context,
     ) -> Result<(), Diagnostic> {
         let ty = &value.value.ty;
         match &value.value.kind {
+            ValueKind::Compute(compute) => {
+                for input in compute.inputs() {
+                    self.value(input, scope, context)?;
+                }
+                let expected = compute_type(
+                    &self.catalog,
+                    compute,
+                    |value| (&value.value.ty, &value.span),
+                    &value.span,
+                )?;
+                self.catalog.expect_type(&expected, ty, &value.span)
+            }
+            ValueKind::Count(rows) => {
+                self.enter_rows(&rows.source, scope)?;
+                self.filter(&rows.filter, scope)?;
+                scope.leave_row(rows.source.value.binding.as_ref());
+                self.catalog.expect_type(
+                    &Type::Scalar(Scalar::U64),
+                    ty,
+                    &value.span,
+                )
+            }
             ValueKind::Local(id) => {
                 let binding = scope.visible.get(id).ok_or_else(|| {
                     Diagnostic::new(
@@ -201,9 +302,18 @@ impl Verifier<'_> {
                     &record.span,
                     scope,
                     context,
+                    true,
                 )?;
                 self.catalog.expect_type(
                     &Type::Named(record.value),
+                    ty,
+                    &value.span,
+                )
+            }
+            ValueKind::MaybeOne { input, .. } => {
+                let element = self.stream(input, scope)?;
+                self.catalog.expect_type(
+                    &Type::Optional(Box::new(element)),
                     ty,
                     &value.span,
                 )
@@ -231,10 +341,10 @@ impl Verifier<'_> {
         }
     }
 
-    fn stream<'a>(
+    fn stream(
         &self,
-        stream: &'a Spanned<Stream>,
-        scope: &mut Scope<'a>,
+        stream: &Spanned<Stream>,
+        scope: &mut Scope,
     ) -> Result<Type, Diagnostic> {
         match &stream.value {
             Stream::Scan { table } => {
@@ -244,6 +354,7 @@ impl Verifier<'_> {
             Stream::Project {
                 input,
                 binding,
+                filter,
                 value,
             } => {
                 let element = self.stream(input, scope)?;
@@ -255,6 +366,7 @@ impl Verifier<'_> {
                     )?;
                     scope.bind(binding)?;
                 }
+                self.filter(filter, scope)?;
                 self.value(value, scope, Context::ReadOnly)?;
                 if let Some(binding) = binding {
                     scope.visible.remove(&binding.value.id);
@@ -264,10 +376,10 @@ impl Verifier<'_> {
         }
     }
 
-    fn insert<'a>(
+    fn insert(
         &self,
-        insert: &'a Insert,
-        scope: &mut Scope<'a>,
+        insert: &Insert,
+        scope: &mut Scope,
     ) -> Result<(), Diagnostic> {
         let fields =
             self.catalog.table(insert.table.value, &insert.table.span)?;
@@ -277,17 +389,25 @@ impl Verifier<'_> {
             &insert.table.span,
             scope,
             Context::ReadOnly,
+            true,
         )
     }
 
-    fn initializers<'a>(
+    fn initializers(
         &self,
         fields: &[Spanned<Field>],
-        inputs: &'a [Spanned<FieldValue>],
+        inputs: &[Spanned<FieldValue>],
         span: &Span,
-        scope: &mut Scope<'a>,
+        scope: &mut Scope,
         context: Context,
+        complete: bool,
     ) -> Result<(), Diagnostic> {
+        if !complete && inputs.is_empty() {
+            return Err(Diagnostic::new(
+                "an update needs a field assignment",
+                span,
+            ));
+        }
         let mut initialized = HashMap::new();
         for input in inputs {
             let field = &input.value.field;
@@ -314,7 +434,9 @@ impl Verifier<'_> {
                 .map_err(|err| err.with_related(&decl.ty.span))?;
         }
         if let Some(field) = fields.iter().find(|field| {
-            !field.value.identity && !initialized.contains_key(&field.value.id)
+            complete
+                && !field.value.identity
+                && !initialized.contains_key(&field.value.id)
         }) {
             return Err(Diagnostic::new(
                 format!("missing initializer for {}", field.value.name.value),
@@ -326,11 +448,14 @@ impl Verifier<'_> {
     }
 }
 
-impl<'a> Scope<'a> {
-    fn bind(
-        &mut self,
-        binding: &'a Spanned<Binding>,
-    ) -> Result<(), Diagnostic> {
+impl Scope {
+    fn leave_row(&mut self, binding: Option<&Spanned<Binding>>) {
+        if let Some(binding) = binding {
+            self.visible.remove(&binding.value.id);
+        }
+    }
+
+    fn bind(&mut self, binding: &Spanned<Binding>) -> Result<(), Diagnostic> {
         if !self.used.insert(binding.value.id) {
             return Err(Diagnostic::new(
                 "duplicate local ID in operation",
@@ -348,7 +473,7 @@ impl<'a> Scope<'a> {
             )
             .with_related(&previous.name.span));
         }
-        self.visible.insert(binding.value.id, &binding.value);
+        self.visible.insert(binding.value.id, binding.value.clone());
         Ok(())
     }
 }

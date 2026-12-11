@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
-    Binding, DeclId, Field, FieldId, Literal, LocalId, Type,
+    Binding, Compute, DeclId, Field, FieldId, Let, Literal, LocalId, Rows,
+    Table, Type,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +23,7 @@ pub struct Declaration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclKind {
     Record(Vec<Spanned<Field>>),
-    Table(Vec<Spanned<Field>>),
+    Table(Table),
     Proc {
         parameters: Vec<Spanned<Binding>>,
         result: Option<Spanned<Type>>,
@@ -37,6 +38,11 @@ pub enum DeclKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
+    Let(Let<ValueOp>),
+    Update {
+        rows: Rows<ValueOp>,
+        fields: Vec<Spanned<FieldValue>>,
+    },
     Insert(Insert),
     Return(Option<ValueOp>),
 }
@@ -57,6 +63,12 @@ pub enum ValueKind {
         field: Spanned<FieldId>,
     },
     Literal(Literal),
+    Compute(Compute<ValueOp>),
+    Count(Rows<ValueOp>),
+    MaybeOne {
+        input: Box<Spanned<Stream>>,
+        selector: Spanned<()>,
+    },
     Construct {
         record: Spanned<DeclId>,
         fields: Vec<Spanned<FieldValue>>,
@@ -73,7 +85,8 @@ pub enum Stream {
     Project {
         input: Box<Spanned<Stream>>,
         binding: Option<Spanned<Binding>>,
-        value: ValueOp,
+        filter: Option<Box<ValueOp>>,
+        value: Box<ValueOp>,
     },
 }
 

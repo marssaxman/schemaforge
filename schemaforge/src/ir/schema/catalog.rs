@@ -5,24 +5,25 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 
-use super::{DeclId, Diagnostic, Field, FieldId, Type};
+use super::{Binding, DeclId, Diagnostic, Field, FieldId, Type, Unique};
 
 type Span = Option<Range<usize>>;
 
 #[derive(Clone, Copy)]
-pub(in crate::ir) enum DataKind<'a> {
+pub(crate) enum DataKind<'a> {
     Record(&'a [Spanned<Field>]),
     Table(&'a [Spanned<Field>]),
+    Query(&'a [Spanned<Binding>], &'a Spanned<Type>),
     Operation,
 }
 
-pub(in crate::ir) struct Entry<'a> {
+pub(crate) struct Entry<'a> {
     pub id: DeclId,
     pub name: &'a Name,
     pub kind: DataKind<'a>,
 }
 
-pub(in crate::ir) struct Catalog<'a> {
+pub(crate) struct Catalog<'a> {
     declarations: HashMap<DeclId, Entry<'a>>,
 }
 
@@ -116,7 +117,9 @@ impl<'a> Catalog<'a> {
                     ));
                 }
             }
-            Type::Seq(element) => self.valid_type(element, span)?,
+            Type::Seq(element) | Type::Optional(element) => {
+                self.valid_type(element, span)?
+            }
         }
         Ok(())
     }
@@ -139,7 +142,7 @@ impl<'a> Catalog<'a> {
         {
             for field in fields {
                 let mut ty = &field.value.ty.value;
-                while let Type::Seq(element) = ty {
+                while let Type::Seq(element) | Type::Optional(element) = ty {
                     ty = element;
                 }
                 if let Type::Named(next) | Type::Row(next) = ty {
@@ -199,6 +202,77 @@ impl<'a> Catalog<'a> {
         }
     }
 
+    pub fn query(
+        &self,
+        id: &Spanned<DeclId>,
+        arguments: usize,
+    ) -> Result<(&'a [Spanned<Binding>], &'a Spanned<Type>), Diagnostic> {
+        let entry = self.lookup(id.value, &id.span)?;
+        let DataKind::Query(parameters, result) = entry.kind else {
+            return Err(Diagnostic::new("expected a query", &id.span)
+                .with_related(&entry.name.span));
+        };
+        if arguments != parameters.len() {
+            return Err(Diagnostic::new(
+                format!(
+                    "expected {} query arguments, found {arguments}",
+                    parameters.len()
+                ),
+                &id.span,
+            )
+            .with_related(&entry.name.span));
+        }
+        Ok((parameters, result))
+    }
+
+    pub fn equality_type(
+        &self,
+        ty: &Type,
+        span: &Span,
+    ) -> Result<(), Diagnostic> {
+        match ty {
+            Type::Row(_) => {
+                Err(Diagnostic::new("table rows do not support equality", span))
+            }
+            Type::Named(id) => {
+                for field in self.record(*id, span)? {
+                    self.equality_type(&field.value.ty.value, span)?;
+                }
+                Ok(())
+            }
+            Type::Optional(inner) | Type::Seq(inner) => {
+                self.equality_type(inner, span)
+            }
+            Type::Ref(_) | Type::Scalar(_) => Ok(()),
+        }
+    }
+
+    pub fn check_unique(
+        &self,
+        fields: &[Spanned<Field>],
+        clauses: &[Unique<FieldId>],
+    ) -> Result<(), Diagnostic> {
+        for clause in clauses {
+            if clause.value.is_empty() {
+                return Err(Diagnostic::new(
+                    "a unique constraint needs a field",
+                    &clause.span,
+                ));
+            }
+            for id in &clause.value {
+                let field = find_field(fields, id)?;
+                if field.identity {
+                    return Err(Diagnostic::new(
+                        "a unique constraint requires a data field",
+                        &id.span,
+                    ));
+                }
+                self.equality_type(&field.ty.value, &id.span)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn expect_type(
         &self,
         expected: &Type,
@@ -230,11 +304,14 @@ impl<'a> Catalog<'a> {
             Type::Named(id) | Type::Row(id) => name(*id),
             Type::Ref(id) => format!("ref<{}>", name(*id)),
             Type::Seq(inner) => format!("seq<{}>", self.type_name(inner)),
+            Type::Optional(inner) => {
+                format!("optional<{}>", self.type_name(inner))
+            }
         }
     }
 }
 
-pub(in crate::ir) fn find_field<'a>(
+pub(crate) fn find_field<'a>(
     fields: &'a [Spanned<Field>],
     field: &Spanned<FieldId>,
 ) -> Result<&'a Field, Diagnostic> {

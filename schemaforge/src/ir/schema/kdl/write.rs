@@ -29,8 +29,8 @@ fn declaration(value: &Spanned<Declaration>) -> KdlNode {
             children.extend(fields.iter().map(field));
             "record"
         }
-        DeclKind::Table(fields) => {
-            children.extend(fields.iter().map(field));
+        DeclKind::Table(table) => {
+            children.extend(write_table(table));
             "table"
         }
         DeclKind::Proc {
@@ -78,6 +78,7 @@ pub(in crate::ir) fn type_node(ty: &Type) -> KdlNode {
         Type::Row(table) => id("row", table.0),
         Type::Ref(table) => id("ref", table.0),
         Type::Seq(element) => node("seq", [type_node(element)]),
+        Type::Optional(inner) => node("optional", [type_node(inner)]),
     }
 }
 
@@ -114,6 +115,11 @@ pub(in crate::ir) fn binding(value: &Spanned<Binding>) -> KdlNode {
 
 fn statement(value: &Spanned<Statement>) -> KdlNode {
     let statement = match &value.value {
+        Statement::Let(binding) => write_let(binding, expression),
+        Statement::Update { rows, fields } => node(
+            "update",
+            write_rows(rows, expression).chain(fields.iter().map(assignment)),
+        ),
         Statement::Insert(insert) => node("insert", insert_children(insert)),
         Statement::Return(result) => {
             node("return", result.iter().map(expression))
@@ -171,15 +177,28 @@ fn expression(value: &Expr) -> KdlNode {
         }
         ExprKind::Select {
             source,
+            filter,
+            maybe_one,
             projection,
             terminal_span,
         } => {
             children.push(scan(source));
+            children.extend(write_filter(filter, expression));
+            children.extend(maybe_one.iter().map(write_selector));
             children.push(with_span(
                 node("projection", [expression(projection)]),
                 terminal_span.as_ref(),
             ));
             KdlNode::new("select")
+        }
+        ExprKind::Count(rows) => {
+            children.extend(write_rows(rows, expression));
+            KdlNode::new("count")
+        }
+        ExprKind::Compute(compute) => {
+            let (tag, operands) = compute_parts(compute, expression);
+            children.extend(operands);
+            KdlNode::new(tag)
         }
         ExprKind::Insert(insert) => {
             children.extend(insert_children(insert));
@@ -198,4 +217,83 @@ fn scan(value: &Spanned<Scan>) -> KdlNode {
         ),
         value.span.as_ref(),
     )
+}
+
+pub(in crate::ir) fn write_table(
+    table: &Table,
+) -> impl Iterator<Item = KdlNode> + '_ {
+    table.fields.iter().map(field).chain(
+        table
+            .unique
+            .iter()
+            .map(|clause| write_unique(clause, "field", |id| id.0)),
+    )
+}
+
+pub(in crate::ir) fn write_unique<K>(
+    clause: &Unique<K>,
+    tag: &str,
+    key: impl Fn(&K) -> u32,
+) -> KdlNode {
+    let keys = clause
+        .value
+        .iter()
+        .map(|part| with_span(id(tag, key(&part.value)), part.span.as_ref()));
+    with_span(node("unique", keys), clause.span.as_ref())
+}
+
+pub(in crate::ir) fn write_let<V>(
+    binding: &Let<V>,
+    write: impl FnOnce(&V) -> KdlNode,
+) -> KdlNode {
+    let annotation = binding
+        .annotation
+        .iter()
+        .map(|ty| node("annotation", [declared_type(ty)]));
+    with_children(
+        id("let", binding.id.0),
+        once(name(&binding.name))
+            .chain(annotation)
+            .chain(once(write(&binding.value))),
+    )
+}
+
+pub(in crate::ir) fn write_filter<'a, V>(
+    filter: &'a Option<Box<V>>,
+    write: impl Fn(&V) -> KdlNode + 'a,
+) -> impl Iterator<Item = KdlNode> + 'a {
+    filter
+        .iter()
+        .map(move |value| node("where", [write(value)]))
+}
+
+pub(in crate::ir) fn write_rows<'a, V>(
+    rows: &'a Rows<V>,
+    write: impl Fn(&V) -> KdlNode + 'a,
+) -> impl Iterator<Item = KdlNode> + 'a {
+    once(scan(&rows.source)).chain(write_filter(&rows.filter, write))
+}
+
+pub(in crate::ir) fn write_selector(selector: &Spanned<()>) -> KdlNode {
+    with_span(KdlNode::new("maybe-one"), selector.span.as_ref())
+}
+
+pub(in crate::ir) fn compute_parts<V>(
+    compute: &Compute<V>,
+    write: impl Fn(&V) -> KdlNode,
+) -> (&'static str, Vec<KdlNode>) {
+    let tag = match compute {
+        Compute::Equal(..) => "equal",
+        Compute::Or(..) => "or",
+        Compute::If(..) => "if",
+        Compute::Require(..) => "require",
+        Compute::QueryCall { .. } => "query-call",
+    };
+    let mut children = Vec::new();
+    if let Compute::QueryCall { query, .. } = compute {
+        children
+            .push(with_span(id("query", query.value.0), query.span.as_ref()));
+    }
+    children.extend(compute.inputs().into_iter().map(write));
+    (tag, children)
 }

@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
-    Binding, DeclId, Field, FieldId, Literal, LocalId, Type,
+    Binding, Compute, DeclId, Field, FieldId, Let, Literal, LocalId, Rows,
+    Type, Unique,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub enum DeclKind {
     Record(Vec<Spanned<Field>>),
     Table(VectorLayout),
     Proc {
+        transactional: bool,
         parameters: Vec<Spanned<Binding>>,
         result: Option<Spanned<Type>>,
         body: Spanned<Vec<Spanned<Statement>>>,
@@ -42,10 +44,16 @@ pub struct Slot(pub u32);
 pub struct VectorLayout {
     /// Physical slot order. Each field retains its logical ID and type.
     pub slots: Vec<Spanned<Field>>,
+    pub unique: Vec<Unique<Slot>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
+    Let(Let<ValueOp>),
+    Update {
+        rows: Rows<ValueOp>,
+        inputs: Vec<Spanned<SlotValue>>,
+    },
     Append(Append),
     Return(Option<ValueOp>),
 }
@@ -74,6 +82,8 @@ pub struct Value {
 pub enum ValueKind {
     Local(LocalId),
     Literal(Literal),
+    Compute(Compute<ValueOp>),
+    Count(Rows<ValueOp>),
     LoadSlot {
         base: Box<ValueOp>,
         slot: Spanned<Slot>,
@@ -100,6 +110,8 @@ pub struct ScanSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Projection {
     pub binding: Option<Spanned<Binding>>,
+    pub filter: Option<Box<ValueOp>>,
+    pub maybe_one: Option<Spanned<()>>,
     pub value: ValueOp,
 }
 
@@ -107,4 +119,20 @@ pub struct Projection {
 pub struct FieldValue {
     pub field: Spanned<FieldId>,
     pub value: ValueOp,
+}
+
+/// A single unconstrained append evaluates all inputs before its only write.
+/// Other editing procs need an isolated candidate store until they succeed.
+pub(crate) fn requires_transaction(
+    statements: &[Spanned<Statement>],
+    constrained: impl Fn(DeclId) -> bool,
+) -> bool {
+    if let [statement] = statements {
+        if let Statement::Append(append) = &statement.value {
+            return constrained(append.table.value);
+        }
+    }
+    statements.iter().any(|stmt| {
+        matches!(stmt.value, Statement::Append(_) | Statement::Update { .. })
+    })
 }

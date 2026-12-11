@@ -54,7 +54,7 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
-        "table" => DeclKind::Table(node.children(field)?),
+        "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {
             parameters: node.child(parameters)?,
             result: node.optional("result", result_type)?,
@@ -82,6 +82,7 @@ fn read_type(node: &mut Node) -> Result<Type, Error> {
         "row" => Type::Row(DeclId(id(node)?)),
         "ref" => Type::Ref(DeclId(id(node)?)),
         "seq" => Type::Seq(Box::new(node.child(plain_type)?)),
+        "optional" => Type::Optional(Box::new(node.child(plain_type)?)),
         _ => return Err(node.error("unknown schema IR type")),
     })
 }
@@ -145,6 +146,11 @@ fn block(raw: &KdlNode) -> Result<Spanned<Vec<Spanned<Statement>>>, Error> {
 fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
     let mut node = Node::new(raw)?;
     let value = match node.tag {
+        "let" => Statement::Let(read_let(&mut node, expression)?),
+        "update" => Statement::Update {
+            rows: read_rows(&mut node, expression)?,
+            fields: node.children(assignment)?,
+        },
         "insert" => Statement::Insert(insert(&mut node)?),
         "return" => {
             let result = if node.has_children() {
@@ -202,16 +208,21 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
             fields: node.children(assignment)?,
         },
         "select" => {
-            let source = node.child(scan)?;
+            let source = Box::new(node.child(scan)?);
+            let filter = read_filter(&mut node, expression)?;
+            let maybe_one = node.optional("maybe-one", read_selector)?;
             let projection = node.child(projection)?;
             ExprKind::Select {
                 source,
+                filter,
+                maybe_one,
                 projection: Box::new(projection.value),
                 terminal_span: projection.span,
             }
         }
         "insert" => ExprKind::Insert(insert(&mut node)?),
-        _ => return Err(node.error("unknown schema IR expression")),
+        "count" => ExprKind::Count(read_rows(&mut node, expression)?),
+        _ => ExprKind::Compute(read_compute(&mut node, expression)?),
     };
     node.finish(Expression { ty, kind })
 }
@@ -227,4 +238,96 @@ fn projection(raw: &KdlNode) -> Result<Spanned<Expr>, Error> {
     let mut node = Node::named(raw, "projection")?;
     let value = node.child(expression)?;
     node.finish(value)
+}
+
+pub(in crate::ir) fn read_table(node: &mut Node) -> Result<Table, Error> {
+    let mut table = Table {
+        fields: Vec::new(),
+        unique: Vec::new(),
+    };
+    while node.has_children() {
+        if let Some(unique) =
+            node.optional("unique", |raw| read_unique(raw, "field", FieldId))?
+        {
+            table.unique.push(unique);
+        } else {
+            table.fields.push(node.child(field)?);
+        }
+    }
+    Ok(table)
+}
+
+pub(in crate::ir) fn read_unique<K>(
+    raw: &KdlNode,
+    tag: &str,
+    key: impl Fn(u32) -> K,
+) -> Result<Unique<K>, Error> {
+    let mut node = Node::named(raw, "unique")?;
+    let keys = node.children(|raw| reference(raw, tag, &key))?;
+    node.finish(keys)
+}
+
+pub(in crate::ir) fn read_let<V>(
+    node: &mut Node,
+    read: impl FnOnce(&KdlNode) -> Result<V, Error>,
+) -> Result<Let<V>, Error> {
+    Ok(Let {
+        id: LocalId(id(node)?),
+        name: node.child(name)?,
+        annotation: node.optional("annotation", |raw| {
+            wrapper(raw, "annotation", declared_type)
+        })?,
+        value: node.child(read)?,
+    })
+}
+
+pub(in crate::ir) fn read_filter<V>(
+    node: &mut Node,
+    read: impl FnOnce(&KdlNode) -> Result<V, Error>,
+) -> Result<Option<Box<V>>, Error> {
+    node.optional("where", |raw| wrapper(raw, "where", read))
+        .map(|value| value.map(Box::new))
+}
+
+pub(in crate::ir) fn read_rows<V>(
+    node: &mut Node,
+    read: impl FnOnce(&KdlNode) -> Result<V, Error>,
+) -> Result<Rows<V>, Error> {
+    Ok(Rows {
+        source: Box::new(node.child(scan)?),
+        filter: read_filter(node, read)?,
+    })
+}
+
+pub(in crate::ir) fn read_selector(
+    raw: &KdlNode,
+) -> Result<Spanned<()>, Error> {
+    Node::named(raw, "maybe-one")?.finish(())
+}
+
+pub(in crate::ir) fn read_compute<V>(
+    node: &mut Node,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
+) -> Result<Compute<V>, Error> {
+    Ok(match node.tag {
+        "equal" => Compute::Equal(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "or" => Compute::Or(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "if" => Compute::If(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "require" => Compute::Require(Box::new(node.child(read)?)),
+        "query-call" => Compute::QueryCall {
+            query: node.child(|raw| reference(raw, "query", DeclId))?,
+            arguments: node.children(read)?,
+        },
+        _ => return Err(node.error("unknown value operation")),
+    })
 }

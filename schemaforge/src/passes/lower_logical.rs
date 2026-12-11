@@ -54,6 +54,16 @@ fn declaration(
 
 fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
     let statement = match &input.value {
+        schema::Statement::Let(binding) => ir::Statement::Let(schema::Let {
+            id: binding.id,
+            name: binding.name.clone(),
+            annotation: binding.annotation.clone(),
+            value: value(&binding.value),
+        }),
+        schema::Statement::Update { rows, fields } => ir::Statement::Update {
+            rows: lower_rows(rows),
+            fields: fields.iter().map(field_value).collect(),
+        },
         schema::Statement::Insert(input) => {
             ir::Statement::Insert(insert(input))
         }
@@ -80,8 +90,16 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                 fields: fields.iter().map(field_value).collect(),
             }
         }
+        schema::ExprKind::Count(rows) => ir::ValueKind::Count(lower_rows(rows)),
+        schema::ExprKind::Compute(compute) => ir::ValueKind::Compute(
+            compute
+                .try_map(|arg| Ok::<_, std::convert::Infallible>(value(arg)))
+                .unwrap(),
+        ),
         schema::ExprKind::Select {
             source,
+            filter,
+            maybe_one,
             projection,
             terminal_span,
         } => {
@@ -95,11 +113,19 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                 value: ir::Stream::Project {
                     input: Box::new(scan),
                     binding: source.value.binding.clone(),
-                    value: value(projection),
+                    filter: filter.as_ref().map(|item| Box::new(value(item))),
+                    value: Box::new(value(projection)),
                 },
                 span: terminal_span.clone(),
             };
-            ir::ValueKind::Collect(Box::new(project))
+            if let Some(selector) = maybe_one {
+                ir::ValueKind::MaybeOne {
+                    input: Box::new(project),
+                    selector: selector.clone(),
+                }
+            } else {
+                ir::ValueKind::Collect(Box::new(project))
+            }
         }
         schema::ExprKind::Insert(input) => ir::ValueKind::Insert(insert(input)),
     };
@@ -110,6 +136,13 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
             kind,
         },
     )
+}
+
+fn lower_rows(rows: &schema::Rows<schema::Expr>) -> schema::Rows<ir::ValueOp> {
+    schema::Rows {
+        source: rows.source.clone(),
+        filter: rows.filter.as_ref().map(|filter| Box::new(value(filter))),
+    }
 }
 
 fn insert(input: &schema::Insert) -> ir::Insert {

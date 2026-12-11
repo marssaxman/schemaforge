@@ -5,7 +5,8 @@ use kdl::{KdlDocument, KdlNode};
 use crate::ir::ast::Spanned;
 use crate::ir::kdl::{atom, node, with_children, with_span};
 use crate::ir::schema::kdl::write::{
-    binding, field, id, name, result_type, table, type_node,
+    binding, compute_parts, field, id, name, result_type, table, type_node,
+    write_filter, write_let, write_rows, write_selector, write_table,
 };
 use crate::ir::schema::Literal;
 
@@ -29,8 +30,8 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
             children.extend(fields.iter().map(field));
             "record"
         }
-        DeclKind::Table(fields) => {
-            children.extend(fields.iter().map(field));
+        DeclKind::Table(table) => {
+            children.extend(write_table(table));
             "table"
         }
         DeclKind::Proc {
@@ -66,6 +67,11 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
 fn statement(stmt: &Spanned<Statement>) -> KdlNode {
     let statement = match &stmt.value {
         Statement::Insert(insert) => node("insert", insert_children(insert)),
+        Statement::Let(binding) => write_let(binding, value),
+        Statement::Update { rows, fields } => node(
+            "update",
+            write_rows(rows, value).chain(fields.iter().map(field_value)),
+        ),
         Statement::Return(result) => node("return", result.iter().map(value)),
     };
     with_span(statement, stmt.span.as_ref())
@@ -101,6 +107,15 @@ fn value(op: &ValueOp) -> KdlNode {
             children.push(value(base));
             KdlNode::new("read-field")
         }
+        ValueKind::Compute(compute) => {
+            let (tag, operands) = compute_parts(compute, value);
+            children.extend(operands);
+            KdlNode::new(tag)
+        }
+        ValueKind::Count(rows) => {
+            children.extend(write_rows(rows, value));
+            KdlNode::new("count")
+        }
         ValueKind::Literal(literal) => match literal {
             Literal::Integer(number) => atom("integer", number.to_string()),
             Literal::Text(text) => atom("text", text.as_str()),
@@ -113,6 +128,11 @@ fn value(op: &ValueOp) -> KdlNode {
             ));
             children.extend(fields.iter().map(field_value));
             KdlNode::new("construct")
+        }
+        ValueKind::MaybeOne { selector, input } => {
+            children.push(write_selector(selector));
+            children.push(stream(input));
+            KdlNode::new("select-maybe-one")
         }
         ValueKind::Collect(input) => {
             children.push(stream(input));
@@ -132,11 +152,13 @@ fn stream(op: &Spanned<Stream>) -> KdlNode {
         Stream::Project {
             input,
             binding: alias,
+            filter,
             value: output,
         } => node(
             "project",
             once(stream(input))
                 .chain(alias.iter().map(binding))
+                .chain(write_filter(filter, value))
                 .chain(once(value(output))),
         ),
     };

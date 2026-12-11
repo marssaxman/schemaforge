@@ -24,8 +24,14 @@ pub fn bind(
 
 #[derive(Default)]
 struct Scope {
-    locals: Vec<Spanned<Binding>>,
+    locals: Vec<Local>,
     next_id: u32,
+}
+
+struct Local {
+    id: LocalId,
+    name: Name,
+    ty: Option<Spanned<Type>>,
 }
 
 struct Binder<'a, 'src> {
@@ -43,9 +49,30 @@ impl Binder<'_, '_> {
             ast::DeclKind::Type { ty, .. } => {
                 DeclKind::Record(self.record_type(ty)?)
             }
-            ast::DeclKind::Table { members, .. } => {
-                DeclKind::Table(self.table_fields(id, members)?)
-            }
+            ast::DeclKind::Table { members, .. } => DeclKind::Table(Table {
+                fields: self.table_fields(id, members)?,
+                unique: members
+                    .iter()
+                    .filter_map(|member| {
+                        let ast::TableMemberKind::Unique(names) = &member.value
+                        else {
+                            return None;
+                        };
+                        Some(
+                            names
+                                .iter()
+                                .map(|name| {
+                                    self.field(
+                                        self.symbol(declaration_name(decl))?,
+                                        name,
+                                    )
+                                })
+                                .collect::<Result<Vec<_>, _>>()
+                                .map(|fields| with_span(member, fields)),
+                        )
+                    })
+                    .collect::<Result<_, _>>()?,
+            }),
             ast::DeclKind::Proc {
                 parameters,
                 result,
@@ -128,6 +155,9 @@ impl Binder<'_, '_> {
         members
             .iter()
             .enumerate()
+            .filter(|(_, member)| {
+                !matches!(member.value, ast::TableMemberKind::Unique(_))
+            })
             .map(|(index, member)| match &member.value {
                 ast::TableMemberKind::Field(field) => {
                     self.data_field(index, &mut names, field, &member.span)
@@ -152,7 +182,7 @@ impl Binder<'_, '_> {
                     ))
                 }
                 ast::TableMemberKind::Unique(_) => {
-                    Err(unsupported("unique constraints", &member.span))
+                    unreachable!("constraints are collected separately")
                 }
             })
             .collect()
@@ -200,6 +230,9 @@ impl Binder<'_, '_> {
                 }
             }
             ast::TypeKind::Ref(name) => Type::Ref(self.table(name)?.id),
+            ast::TypeKind::Optional(inner) => {
+                Type::Optional(Box::new(self.ty(inner)?.value))
+            }
             ast::TypeKind::Seq(element) => {
                 Type::Seq(Box::new(self.ty(element)?.value))
             }
@@ -213,16 +246,23 @@ impl Binder<'_, '_> {
         parameters: &[ast::TypedName],
     ) -> Result<(Vec<Spanned<Binding>>, Scope), Diagnostic> {
         let mut scope = Scope::default();
-        for parameter in parameters {
-            let ty = self.ty(&parameter.value.ty)?;
-            self.bind_local(
-                &mut scope,
-                &parameter.value.name,
-                ty,
-                &parameter.span,
-            )?;
-        }
-        Ok((scope.locals.clone(), scope))
+        let parameters = parameters
+            .iter()
+            .map(|param| {
+                let name = &param.value.name;
+                let ty = self.ty(&param.value.ty)?;
+                let id = self.bind_local(&mut scope, name, Some(ty.clone()))?;
+                Ok(with_span(
+                    param,
+                    Binding {
+                        id,
+                        name: name.clone(),
+                        ty,
+                    },
+                ))
+            })
+            .collect::<Result<_, Diagnostic>>()?;
+        Ok((parameters, scope))
     }
 
     fn statement(
@@ -231,6 +271,38 @@ impl Binder<'_, '_> {
         scope: &mut Scope,
     ) -> Result<Spanned<Statement<()>>, Diagnostic> {
         let value = match &stmt.value {
+            ast::StmtKind::Let(local) => {
+                let annotation =
+                    local.ty.as_ref().map(|ty| self.ty(ty)).transpose()?;
+                let value = self.expression(&local.value, scope)?;
+                let id =
+                    self.bind_local(scope, &local.name, annotation.clone())?;
+                Statement::Let(Let {
+                    id,
+                    name: local.name.clone(),
+                    annotation,
+                    value,
+                })
+            }
+            ast::StmtKind::Update {
+                cardinality: None,
+                target,
+                selection,
+                assignments,
+            } => {
+                let table = self.table(&target.value.table)?;
+                let outer = scope.locals.len();
+                let rows = self.rows(
+                    target,
+                    &target.value.table,
+                    target.value.binding.as_ref(),
+                    selection,
+                    scope,
+                )?;
+                let fields = self.assignments(table, assignments, scope)?;
+                scope.locals.truncate(outer);
+                Statement::Update { rows, fields }
+            }
             ast::StmtKind::Insert(insert) => {
                 Statement::Insert(self.insert(insert, scope)?)
             }
@@ -252,7 +324,7 @@ impl Binder<'_, '_> {
     ) -> Result<Expr<()>, Diagnostic> {
         let kind = match &expr.value {
             ast::ExprKind::Name(name) => {
-                ExprKind::Local(self.local(scope, name)?.value.id)
+                ExprKind::Local(self.local(scope, name)?.id)
             }
             ast::ExprKind::Integer(value) => {
                 let value = value.parse().map_err(|_| {
@@ -274,21 +346,25 @@ impl Binder<'_, '_> {
                     ));
                 };
                 let binding = self.local(scope, local)?;
-                let (Type::Named(owner) | Type::Row(owner)) =
-                    binding.value.ty.value
-                else {
+                let Some(ty) = &binding.ty else {
+                    return Err(unsupported(
+                        "field access on an inferred local",
+                        &name.span,
+                    ));
+                };
+                let (Type::Named(owner) | Type::Row(owner)) = &ty.value else {
                     return Err(Diagnostic::new(
                         "field access requires a record or row value",
                         &name.span,
                     ));
                 };
-                let symbol = self.symbol_for(owner);
+                let symbol = self.symbol_for(*owner);
                 let field = self.field(symbol, name)?;
                 let base = with_span(
                     base,
                     Expression {
                         ty: (),
-                        kind: ExprKind::Local(binding.value.id),
+                        kind: ExprKind::Local(binding.id),
                     },
                 );
                 ExprKind::Field {
@@ -296,11 +372,61 @@ impl Binder<'_, '_> {
                     field,
                 }
             }
+            ast::ExprKind::Unary { operator, operand }
+                if operator.value == ast::UnaryOp::Require =>
+            {
+                ExprKind::Compute(Compute::Require(Box::new(
+                    self.expression(operand, scope)?,
+                )))
+            }
+            ast::ExprKind::Binary {
+                operator,
+                left,
+                right,
+            } => {
+                let left = Box::new(self.expression(left, scope)?);
+                let right = Box::new(self.expression(right, scope)?);
+                ExprKind::Compute(match operator.value {
+                    ast::BinaryOp::Eq => Compute::Equal(left, right),
+                    ast::BinaryOp::Or => Compute::Or(left, right),
+                    _ => {
+                        return Err(unsupported(
+                            "this binary operator",
+                            &operator.span,
+                        ))
+                    }
+                })
+            }
+            ast::ExprKind::If {
+                condition,
+                then_expr,
+                else_expr,
+            } => ExprKind::Compute(Compute::If(
+                Box::new(self.expression(condition, scope)?),
+                Box::new(self.expression(then_expr, scope)?),
+                Box::new(self.expression(else_expr, scope)?),
+            )),
             ast::ExprKind::Call { callee, arguments } => {
                 let ast::ExprKind::Name(name) = &callee.value else {
                     return Err(unsupported("this call target", &callee.span));
                 };
                 let symbol = self.symbol(name)?;
+                if matches!(symbol.decl.value, ast::DeclKind::Query { .. }) {
+                    let arguments = arguments
+                        .iter()
+                        .map(|arg| self.expression(arg, scope))
+                        .collect::<Result<_, _>>()?;
+                    return Ok(with_span(
+                        expr,
+                        Expression {
+                            ty: (),
+                            kind: ExprKind::Compute(Compute::QueryCall {
+                                query: with_span(name, symbol.id),
+                                arguments,
+                            }),
+                        },
+                    ));
+                }
                 if !matches!(&symbol.decl.value, ast::DeclKind::Type { ty, .. } if matches!(ty.value, ast::TypeKind::Record(_)))
                 {
                     return Err(unsupported(
@@ -342,50 +468,93 @@ impl Binder<'_, '_> {
         scope: &mut Scope,
     ) -> Result<ExprKind<()>, Diagnostic> {
         let from = &pipeline.from.value;
-        if from.selection != ast::Selection::default() {
-            return Err(unsupported(
-                "pipeline selection clauses",
-                &pipeline.from.span,
-            ));
-        }
         let ast::ExprKind::Name(table) = &from.source.value else {
             return Err(unsupported(
                 "a pipeline source other than a bare table",
                 &from.source.span,
             ));
         };
-        let table = with_span(table, self.table(table)?.id);
-        let ast::TerminalKind::Select { mode: None, value } =
-            &pipeline.terminal.value
-        else {
-            return Err(unsupported(
-                "a pipeline terminal other than plain select",
-                &pipeline.terminal.span,
-            ));
-        };
-
         let outer = scope.locals.len();
-        let binding = from
-            .binding
-            .as_ref()
+        let rows = self.rows(
+            &pipeline.from,
+            table,
+            from.binding.as_ref(),
+            &from.selection,
+            scope,
+        )?;
+        let kind = match &pipeline.terminal.value {
+            ast::TerminalKind::Select { mode, value } => {
+                let maybe_one = match mode {
+                    None => None,
+                    Some(mode)
+                        if mode.value
+                            == ast::SelectMode::Cardinality(
+                                ast::Cardinality::MaybeOne,
+                            ) =>
+                    {
+                        Some(with_span(mode, ()))
+                    }
+                    Some(mode) => {
+                        return Err(unsupported(
+                            "this select modifier",
+                            &mode.span,
+                        ))
+                    }
+                };
+                ExprKind::Select {
+                    source: rows.source,
+                    filter: rows.filter,
+                    maybe_one,
+                    projection: Box::new(self.expression(value, scope)?),
+                    terminal_span: pipeline.terminal.span.clone(),
+                }
+            }
+            ast::TerminalKind::Count => ExprKind::Count(rows),
+            _ => {
+                return Err(unsupported(
+                    "this pipeline terminal",
+                    &pipeline.terminal.span,
+                ))
+            }
+        };
+        scope.locals.truncate(outer);
+        Ok(kind)
+    }
+
+    fn rows<T>(
+        &self,
+        span: &Spanned<T>,
+        table: &Name,
+        alias: Option<&Name>,
+        selection: &ast::Selection,
+        scope: &mut Scope,
+    ) -> Result<Rows<Expr<()>>, Diagnostic> {
+        if selection.order_by.is_some() || selection.limit.is_some() {
+            return Err(unsupported("order by and limit", &span.span));
+        }
+        let table = with_span(table, self.table(table)?.id);
+        let binding = alias
             .map(|name| {
-                self.bind_local(
-                    scope,
+                let ty = Spanned::new(Type::Row(table.value));
+                let id = self.bind_local(scope, name, Some(ty.clone()))?;
+                Ok::<_, Diagnostic>(with_span(
                     name,
-                    Spanned::new(Type::Row(table.value)),
-                    &name.span,
-                )?;
-                Ok::<_, Diagnostic>(
-                    scope.locals.last().expect("alias was bound").clone(),
-                )
+                    Binding {
+                        id,
+                        name: name.clone(),
+                        ty,
+                    },
+                ))
             })
             .transpose()?;
-        let projection = self.expression(value, scope);
-        scope.locals.truncate(outer);
-        Ok(ExprKind::Select {
-            source: with_span(&pipeline.from, Scan { table, binding }),
-            projection: Box::new(projection?),
-            terminal_span: pipeline.terminal.span.clone(),
+        let filter = selection
+            .filter
+            .as_ref()
+            .map(|value| self.expression(value, scope).map(Box::new))
+            .transpose()?;
+        Ok(Rows {
+            source: Box::new(with_span(span, Scan { table, binding })),
+            filter,
         })
     }
 
@@ -471,9 +640,8 @@ impl Binder<'_, '_> {
         &self,
         scope: &mut Scope,
         name: &Name,
-        ty: Spanned<Type>,
-        span: &Option<std::ops::Range<usize>>,
-    ) -> Result<(), Diagnostic> {
+        ty: Option<Spanned<Type>>,
+    ) -> Result<LocalId, Diagnostic> {
         if predeclared(&name.value) {
             return Err(Diagnostic::new(
                 format!(
@@ -494,36 +662,33 @@ impl Binder<'_, '_> {
         if let Some(previous) = scope
             .locals
             .iter()
-            .find(|local| local.value.name.value == name.value)
+            .find(|local| local.name.value == name.value)
         {
             return Err(Diagnostic::new(
                 format!("duplicate binding {}", name.value),
                 &name.span,
             )
-            .with_related(&previous.value.name.span));
+            .with_related(&previous.name.span));
         }
         let id = LocalId(scope.next_id);
         scope.next_id += 1;
-        scope.locals.push(Spanned {
-            span: span.clone(),
-            value: Binding {
-                id,
-                name: name.clone(),
-                ty,
-            },
+        scope.locals.push(Local {
+            id,
+            name: name.clone(),
+            ty,
         });
-        Ok(())
+        Ok(id)
     }
 
     fn local<'a>(
         &self,
         scope: &'a Scope,
         name: &Name,
-    ) -> Result<&'a Spanned<Binding>, Diagnostic> {
+    ) -> Result<&'a Local, Diagnostic> {
         scope
             .locals
             .iter()
-            .find(|local| local.value.name.value == name.value)
+            .find(|local| local.name.value == name.value)
             .ok_or_else(|| {
                 Diagnostic::new(
                     format!("unknown value {}", name.value),

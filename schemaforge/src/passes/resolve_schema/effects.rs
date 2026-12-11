@@ -1,4 +1,4 @@
-use super::types::*;
+use crate::ir::schema::*;
 
 #[derive(Clone, Copy)]
 enum Context {
@@ -6,7 +6,7 @@ enum Context {
     Mutable,
 }
 
-pub(crate) fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
+pub fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
     for decl in &schema.declarations {
         match &decl.value.kind {
             DeclKind::Query { body, .. } => {
@@ -15,6 +15,18 @@ pub(crate) fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
             DeclKind::Proc { body, .. } => {
                 for stmt in &body.value {
                     match &stmt.value {
+                        Statement::Let(local) => {
+                            expression(&local.value, Context::Mutable)?
+                        }
+                        Statement::Update {
+                            rows,
+                            fields: assignments,
+                        } => {
+                            if let Some(filter) = &rows.filter {
+                                expression(filter, Context::ReadOnly)?;
+                            }
+                            fields(assignments, Context::ReadOnly)?;
+                        }
                         Statement::Insert(insert) => {
                             fields(&insert.fields, Context::ReadOnly)?
                         }
@@ -49,7 +61,24 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
             fields: assignments,
             ..
         } => fields(assignments, context),
-        ExprKind::Select { projection, .. } => {
+        ExprKind::Compute(compute) => {
+            for input in compute.inputs() {
+                expression(input, context)?;
+            }
+            Ok(())
+        }
+        ExprKind::Count(rows) => {
+            if let Some(filter) = &rows.filter {
+                expression(filter, Context::ReadOnly)?;
+            }
+            Ok(())
+        }
+        ExprKind::Select {
+            filter, projection, ..
+        } => {
+            if let Some(filter) = filter {
+                expression(filter, Context::ReadOnly)?;
+            }
             expression(projection, Context::ReadOnly)
         }
         ExprKind::Insert(insert) => {

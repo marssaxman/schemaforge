@@ -5,7 +5,8 @@ use kdl::{KdlDocument, KdlNode};
 use crate::ir::ast::Spanned;
 use crate::ir::kdl::{atom, node, with_children, with_span};
 use crate::ir::schema::kdl::write::{
-    binding, field, id, name, result_type, table, type_node,
+    binding, compute_parts, field, id, name, result_type, table, type_node,
+    write_filter, write_let, write_rows, write_selector, write_unique,
 };
 use crate::ir::schema::Literal;
 
@@ -33,13 +34,23 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
         }
         DeclKind::Table(layout) => {
             children.push(node("vector", layout.slots.iter().map(field)));
+            children.extend(
+                layout
+                    .unique
+                    .iter()
+                    .map(|clause| write_unique(clause, "slot", |slot| slot.0)),
+            );
             "table"
         }
         DeclKind::Proc {
+            transactional,
             parameters,
             result,
             body,
         } => {
+            if *transactional {
+                children.push(KdlNode::new("transaction"));
+            }
             children.push(node("parameters", parameters.iter().map(binding)));
             children.extend(result.iter().map(result_type));
             children.push(with_span(
@@ -71,6 +82,11 @@ fn statement(stmt: &Spanned<Statement>) -> KdlNode {
             "append",
             once(table(&append.table))
                 .chain(append.inputs.iter().map(slot_value)),
+        ),
+        Statement::Let(binding) => write_let(binding, value),
+        Statement::Update { rows, inputs } => node(
+            "update",
+            write_rows(rows, value).chain(inputs.iter().map(slot_value)),
         ),
         Statement::Return(result) => node("return", result.iter().map(value)),
     };
@@ -109,6 +125,15 @@ fn value(op: &ValueOp) -> KdlNode {
     let mut children = vec![node("type", [type_node(&op.value.ty)])];
     let head = match &op.value.kind {
         ValueKind::Local(local) => id("local", local.0),
+        ValueKind::Compute(compute) => {
+            let (tag, operands) = compute_parts(compute, value);
+            children.extend(operands);
+            KdlNode::new(tag)
+        }
+        ValueKind::Count(rows) => {
+            children.extend(write_rows(rows, value));
+            KdlNode::new("count")
+        }
         ValueKind::Literal(literal) => match literal {
             Literal::Integer(number) => atom("integer", number.to_string()),
             Literal::Text(text) => atom("text", text.as_str()),
@@ -159,6 +184,8 @@ fn projection(body: &Spanned<Projection>) -> KdlNode {
         .binding
         .iter()
         .map(binding)
+        .chain(write_filter(&body.value.filter, value))
+        .chain(body.value.maybe_one.iter().map(write_selector))
         .chain(once(value(&body.value.value)));
     with_span(node("projection", children), body.span.as_ref())
 }

@@ -3,8 +3,9 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use crate::ir::ast::Spanned;
 use crate::ir::kdl::{wrapper, Node};
 use crate::ir::schema::kdl::read::{
-    binding, field, id, name, parameters, plain_type, reference, result_type,
-    table,
+    binding, field, id, name, parameters, plain_type, read_compute,
+    read_filter, read_let, read_rows, read_selector, read_table, reference,
+    result_type, table,
 };
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
 use crate::Error;
@@ -36,7 +37,7 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
-        "table" => DeclKind::Table(node.children(field)?),
+        "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {
             parameters: node.child(parameters)?,
             result: node.optional("result", result_type)?,
@@ -62,6 +63,11 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
     let mut node = Node::new(raw)?;
     let stmt = match node.tag {
         "insert" => Statement::Insert(insert(&mut node)?),
+        "let" => Statement::Let(read_let(&mut node, value)?),
+        "update" => Statement::Update {
+            rows: read_rows(&mut node, value)?,
+            fields: node.children(field_value)?,
+        },
         "return" => {
             let result = if node.has_children() {
                 Some(node.child(value)?)
@@ -113,9 +119,14 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
             record: node.child(|raw| reference(raw, "record", DeclId))?,
             fields: node.children(field_value)?,
         },
+        "select-maybe-one" => ValueKind::MaybeOne {
+            selector: node.child(read_selector)?,
+            input: Box::new(node.child(stream)?),
+        },
         "collect" => ValueKind::Collect(Box::new(node.child(stream)?)),
         "insert" => ValueKind::Insert(insert(&mut node)?),
-        _ => return Err(node.error("unknown logical value")),
+        "count" => ValueKind::Count(read_rows(&mut node, value)?),
+        _ => ValueKind::Compute(read_compute(&mut node, value)?),
     };
     node.finish(Value { ty, kind })
 }
@@ -129,7 +140,8 @@ fn stream(raw: &KdlNode) -> Result<Spanned<Stream>, Error> {
         "project" => Stream::Project {
             input: Box::new(node.child(stream)?),
             binding: node.optional("binding", binding)?,
-            value: node.child(value)?,
+            filter: read_filter(&mut node, value)?,
+            value: Box::new(node.child(value)?),
         },
         _ => return Err(node.error("unknown logical stream")),
     };

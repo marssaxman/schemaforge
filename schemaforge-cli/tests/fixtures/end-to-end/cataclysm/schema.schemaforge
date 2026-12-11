@@ -1,0 +1,59 @@
+// Candidate based on docs/case-studies/cataclysm.md. The host owns monster objects.
+dialect 1;
+schema creature_tracker;
+
+type Square = { x: i64, y: i64, z: i64 };
+
+table Roster {
+  monster: i64,
+  position: u64,
+  unique (monster),
+  unique (position),
+}
+
+table Occupant {
+  monster: i64,
+  square: Square,
+  unique (monster),
+  unique (square),
+}
+
+query square_of(id: i64) -> optional<Square> {
+  from occupant in Occupant
+  where occupant.monster == id
+  select maybe_one occupant.square
+}
+
+query occupant_at(square: Square) -> optional<i64> {
+  from occupant in Occupant
+  where occupant.square == square
+  select maybe_one occupant.monster
+}
+
+query monster_at_position(position: u64) -> optional<i64> {
+  from monster in Roster
+  where monster.position == position
+  select maybe_one monster.monster
+}
+
+proc add(monster: i64, square: Square) {
+  let position = from Roster count;
+  insert Roster { monster = monster, position = position };
+  insert Occupant { monster = monster, square = square };
+}
+
+proc swap(a: i64, b: i64) {
+  let a_square = require square_of(a);
+  let b_square = require square_of(b);
+  update occupant in Occupant
+    where occupant.monster == a or occupant.monster == b
+    set square = if occupant.monster == a then b_square else a_square;
+}
+
+query position_of(id: i64) -> optional<u64> {
+  from monster in Roster
+  where monster.monster == id
+  select maybe_one monster.position
+}
+
+// The demo tracks live ordinary monsters. The host handles game effects.
