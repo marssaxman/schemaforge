@@ -4,7 +4,6 @@
 //! `docs/AST_KDL.md`.
 
 mod kdl;
-pub mod prototype;
 mod types;
 
 pub use kdl::{parse_kdl, print_kdl};

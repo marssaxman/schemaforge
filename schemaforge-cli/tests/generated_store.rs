@@ -5,28 +5,34 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn people_runs_in_a_generated_rust_store() {
-    build_and_run_host("people", "people_demo.schemaforge");
+    build_and_run_host("people", "people_demo", "schemaforge");
+}
+
+#[test]
+fn people_ast_kdl_builds_a_working_rust_store() {
+    build_and_run_host("people", "people_demo", "ast.kdl");
 }
 
 #[test]
 fn cataclysm_swaps_two_occupied_squares() {
-    build_and_run_host("cataclysm", "creature_tracker.schemaforge");
+    build_and_run_host("cataclysm", "creature_tracker", "schemaforge");
 }
 
 #[test]
 fn codespan_distinguishes_empty_and_missing_lines() {
-    build_and_run_host("codespan", "source_lines.schemaforge");
+    build_and_run_host("codespan", "source_lines", "schemaforge");
 }
 
-fn build_and_run_host(scenario: &str, source: &str) {
+fn build_and_run_host(scenario: &str, schema: &str, input_extension: &str) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/end-to-end")
         .join(scenario);
     let scratch = Scratch::new(scenario);
+    let input = fixture.join(format!("{schema}.{input_extension}"));
     let build = Command::new(env!("CARGO_BIN_EXE_schemaforge-cli"))
         .current_dir(&scratch.0)
         .arg("build")
-        .arg(fixture.join(source))
+        .arg(&input)
         .output()
         .expect("run schemaforge-cli build");
     successful(&build, scenario, "build");
@@ -37,7 +43,8 @@ fn build_and_run_host(scenario: &str, source: &str) {
     fs::create_dir_all(&tests).expect("create generated crate test directory");
     fs::copy(fixture.join("host.rs"), tests.join("host.rs"))
         .expect("install host test");
-    fs::copy(fixture.join(source), tests.join(source))
+    let source = format!("{schema}.schemaforge");
+    fs::copy(fixture.join(&source), tests.join(&source))
         .expect("install schema source for host diagnostic checks");
     let host = Command::new(env!("CARGO"))
         .current_dir(&crate_dir)

@@ -12,8 +12,7 @@ that store. Each store holds the data for one instance of the schema.
 Each study also has a same-named `.schemaforge` candidate in the examples directory.
 These files contain candidate operations for the recorded traces. Their
 semantic contracts and acceptance observations are still under review.
-They are inputs for language design and future compiler tests. The
-prototype parser targets earlier syntax exercised by its own fixtures.
+They guide the language design and compiler tests.
 
 The source links point to the releases inspected. The codespan trace was
 replayed against its released Rust module. The other traces were checked

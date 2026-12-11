@@ -1,6 +1,5 @@
 mod diagnostic;
 pub mod dsl;
-pub mod prototype;
 
 use crate::error::Error;
 use crate::ir::ast::{self, Document};

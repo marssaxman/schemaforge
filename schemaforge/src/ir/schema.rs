@@ -7,7 +7,6 @@
 
 pub(crate) mod catalog;
 pub(super) mod kdl;
-pub mod prototype;
 mod types;
 
 pub use kdl::{parse_kdl, print_kdl};

@@ -16,12 +16,6 @@ pub fn find_pass(name: &str) -> Option<&'static PassSpec> {
     PASS_REGISTRY.iter().find(|spec| spec.name == name)
 }
 
-fn run_resolve(input: &str) -> Result<String, Error> {
-    let ast = ir::ast::prototype::parse_kdl(input)?;
-    let schema = passes::resolve::run(&ast)?;
-    Ok(ir::schema::prototype::print_kdl(&schema))
-}
-
 fn resolve_schema(input: &str) -> Result<String, Error> {
     let ast = ir::ast::parse_kdl(input)?;
     let schema = passes::resolve_schema::run(&ast)?;
@@ -41,12 +35,7 @@ fn plan_scan(input: &str) -> Result<String, Error> {
     Ok(ir::plan::print_kdl(&plan))
 }
 
-static PASS_REGISTRY: [PassSpec; 4] = [
-    PassSpec {
-        name: "resolve",
-        help: "Resolve the prototype AST",
-        run: run_resolve,
-    },
+static PASS_REGISTRY: [PassSpec; 3] = [
     PassSpec {
         name: "resolve-schema",
         help: "Resolve and validate the source AST into schema IR",

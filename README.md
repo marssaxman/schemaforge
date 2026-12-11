@@ -19,33 +19,53 @@ Persistence, network access, migration, and ad-hoc queries are all out of
 scope for this tool.
 
 
-## Language design
+## Design
 
 The [v1 grammar](docs/GRAMMAR.md) and [language specification](docs/LANGUAGE_SPEC.md)
-describe the draft language. The current compiler is an earlier prototype.
+describe the language and its behavior.
 
 Use `.schemaforge` for schema source files, as in
-[`people.schemaforge`](examples/people.schemaforge). The CLI also accepts
-`.sf` as shorthand.
+[`people.schemaforge`](examples/people.schemaforge).
 
-## Design examples
+In your schema file, declare the tables and their fields, along with the
+queries and procs your application will call. Run the CLI's `build` command
+on the file, then add the generated crate to your project's `Cargo.toml` as
+a path dependency using the directory the command prints.
 
-The [case studies](docs/case-studies/README.md) trace ten small in-memory
-stores in C++ and Rust projects. Each includes a schema sketch, caller-visible
-behavior, and a question for the language design.
+In your Rust code, import `Db` from the generated crate and call `Db::new()`
+to create an empty in-memory store. Call your queries and procs as methods
+on that instance. In the People example, `db.insert_person(...)` adds a row
+and `db.list_names_and_ids()` returns the names and IDs.
+
+## Examples
+
+See how Schemaforge models data and operations from existing projects.
+The [Cataclysm schema](examples/cataclysm.schemaforge) limits each square
+to one occupant and swaps two occupants in a single proc. The
+[codespan schema](examples/codespan.schemaforge) uses an ordered query to
+find the source line for a byte offset. The
+[case studies](docs/case-studies/README.md) explain the workloads behind
+these and eight other schemas.
 
 ## Quickstart
 
-List passes:
+Build the People example into a Rust library under `target/schemaforge-out`.
+
+```bash
+cargo run -p schemaforge-cli -- build examples/people.schemaforge
+```
+
+List the compiler passes.
 
 ```bash
 cargo run -p schemaforge-cli -- list-passes
 ```
 
-Run a pass (use `-` for stdin/stdout):
+Resolve a serialized v1 AST into schema IR. Use `-` for stdin or stdout.
 
 ```bash
-cargo run -p schemaforge-cli -- run-pass resolve --in fixtures/input.kdl --out -
+cargo run -p schemaforge-cli -- run-pass resolve-schema \
+  --in schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.ast.kdl --out -
 ```
 
 ## Tests
