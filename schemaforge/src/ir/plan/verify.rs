@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, DeclId, Diagnostic, Field, LocalId, Scalar, Scan, Type,
+    Binding, DeclId, Diagnostic, Field, Let, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
@@ -111,24 +111,11 @@ impl Verifier<'_> {
                 for statement in &body.value {
                     match &statement.value {
                         Statement::Let(local) => {
-                            self.value(&local.value, &mut scope)?;
-                            if let Some(ty) = &local.annotation {
-                                self.catalog.expect_type(
-                                    &ty.value,
-                                    &local.value.value.ty,
-                                    &local.value.span,
-                                )?;
-                            }
-                            scope.bind(&Spanned {
-                                value: Binding {
-                                    id: local.id,
-                                    name: local.name.clone(),
-                                    ty: Spanned::new(
-                                        local.value.value.ty.clone(),
-                                    ),
-                                },
-                                span: statement.span.clone(),
-                            })?;
+                            self.let_binding(
+                                local,
+                                &statement.span,
+                                &mut scope,
+                            )?;
                         }
                         Statement::LetInsert(local) => {
                             let append = &local.value.value;
@@ -330,9 +317,48 @@ impl Verifier<'_> {
         Ok(())
     }
 
+    fn let_binding(
+        &self,
+        local: &Let<ValueOp>,
+        span: &Option<std::ops::Range<usize>>,
+        scope: &mut Scope,
+    ) -> Result<(), Diagnostic> {
+        self.value(&local.value, scope)?;
+        let ty = &local.value.value.ty;
+        if let Some(annotation) = &local.annotation {
+            self.catalog.expect_type(
+                &annotation.value,
+                ty,
+                &local.value.span,
+            )?;
+        }
+        scope.bind(&Spanned {
+            value: Binding {
+                id: local.id,
+                name: local.name.clone(),
+                ty: Spanned::new(ty.clone()),
+            },
+            span: span.clone(),
+        })
+    }
+
     fn value(&self, op: &ValueOp, scope: &mut Scope) -> Result<(), Diagnostic> {
         let ty = &op.value.ty;
         match &op.value.kind {
+            ValueKind::Body(body) => {
+                for binding in &body.bindings {
+                    self.let_binding(&binding.value, &binding.span, scope)?;
+                }
+                self.value(&body.result, scope)?;
+                for binding in &body.bindings {
+                    scope.bindings.remove(&binding.value.id);
+                }
+                self.catalog.expect_type(
+                    ty,
+                    &body.result.value.ty,
+                    &body.result.span,
+                )
+            }
             ValueKind::Compute(compute) => {
                 for input in compute.inputs() {
                     self.value(input, scope)?;
@@ -386,6 +412,21 @@ impl Verifier<'_> {
                         &base.span,
                     ));
                 };
+                let fields = self.catalog.table(table, &base.span)?;
+                let field = field_at_slot(fields, slot)?;
+                self.catalog
+                    .expect_type(&field.ty.value, ty, &op.span)
+                    .map_err(|err| err.with_related(&field.ty.span))
+            }
+            ValueKind::LoadRefSlot { base, slot } => {
+                self.value(base, scope)?;
+                let Type::Ref(table) = base.value.ty else {
+                    return Err(Diagnostic::new(
+                        "reference slot load requires a table reference",
+                        &base.span,
+                    ));
+                };
+                self.catalog.valid_type(&base.value.ty, &base.span)?;
                 let fields = self.catalog.table(table, &base.span)?;
                 let field = field_at_slot(fields, slot)?;
                 self.catalog

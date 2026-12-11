@@ -41,6 +41,9 @@ fn empty_lines_have_present_ranges() {
             assert_eq!(db.line_index(file, byte).unwrap(), Some(line));
         }
         assert_eq!(db.line_index(file, -1).unwrap(), None);
+        assert_eq!(db.file_length(file).unwrap(), Some(5));
+        assert_eq!(db.line_start(file, 2).unwrap(), Some(5));
+        assert_eq!(db.line_start(file, 3).unwrap(), None);
         assert_eq!(
             db.line_range(file, 0).unwrap(),
             Some(ByteRange { start: 0, end: 3 })
@@ -61,6 +64,7 @@ fn empty_lines_have_present_ranges() {
         .add_file(name, 0, Source(Arc::from(&b""[..])), one_line())
         .unwrap();
     assert_ne!(file, empty);
+    assert_eq!(db.file_length(empty).unwrap(), Some(0));
     assert_eq!(
         db.line_range(empty, 0).unwrap(),
         Some(ByteRange { start: 0, end: 0 })

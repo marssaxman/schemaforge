@@ -213,6 +213,24 @@ impl<'a> Catalog<'a> {
         }
     }
 
+    pub fn field_owner(
+        &self,
+        ty: &Type,
+        span: &Span,
+    ) -> Result<(&'a Name, &'a [Spanned<Field>]), Diagnostic> {
+        let (owner, fields) = match *ty {
+            Type::Named(id) => (id, self.record(id, span)?),
+            Type::Row(id) | Type::Ref(id) => (id, self.table(id, span)?),
+            _ => {
+                return Err(Diagnostic::new(
+                    "field access requires a record, row or reference",
+                    span,
+                ));
+            }
+        };
+        Ok((self.lookup(owner, span)?.name, fields))
+    }
+
     pub fn query(
         &self,
         id: &Spanned<DeclId>,

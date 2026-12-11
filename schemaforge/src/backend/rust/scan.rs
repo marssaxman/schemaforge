@@ -8,7 +8,8 @@ use crate::ir::plan::{
     self, DeclKind, Declaration, Statement, ValueKind, ValueOp,
 };
 use crate::ir::schema::{
-    Binding, Compute, DeclId, Diagnostic, Field, LocalId, Rows, Scalar, Type,
+    Binding, Compute, DeclId, Diagnostic, Field, Let, LocalId, Rows, Scalar,
+    Type,
 };
 
 use super::names::{
@@ -398,14 +399,7 @@ impl<'a> Emitter<'a> {
         for stmt in statements {
             match &stmt.value {
                 Statement::Let(binding) => {
-                    let value =
-                        self.value(&binding.value, parameters, "        ");
-                    writeln!(
-                        out,
-                        "        let {} = {value};",
-                        binding_name(binding.id)
-                    )
-                    .unwrap();
+                    self.let_binding(out, binding, parameters, "        ");
                 }
                 Statement::LetInsert(binding) => {
                     let name = binding_name(binding.id);
@@ -866,6 +860,18 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    fn let_binding(
+        &self,
+        out: &mut String,
+        binding: &Let<ValueOp>,
+        parameters: &[Spanned<Binding>],
+        indent: &str,
+    ) {
+        let value = self.value(&binding.value, parameters, indent);
+        writeln!(out, "{indent}let {} = {value};", binding_name(binding.id))
+            .unwrap();
+    }
+
     fn value(
         &self,
         op: &ValueOp,
@@ -874,6 +880,21 @@ impl<'a> Emitter<'a> {
     ) -> String {
         match &op.value.kind {
             ValueKind::Local(id) => owned(local(*id, parameters), &op.value.ty),
+            ValueKind::Body(body) => {
+                let mut out = String::from("{\n");
+                let inner = format!("{indent}    ");
+                for binding in &body.bindings {
+                    self.let_binding(
+                        &mut out,
+                        &binding.value,
+                        parameters,
+                        &inner,
+                    );
+                }
+                let result = self.value(&body.result, parameters, &inner);
+                write!(out, "{inner}{result}\n{indent}}}").unwrap();
+                out
+            }
             ValueKind::Compute(operation) => {
                 let render = |arg| self.value(arg, parameters, indent);
                 let operand = |value: &ValueOp, parent: Precedence| {
@@ -987,6 +1008,31 @@ impl<'a> Emitter<'a> {
                     self.slot(table, slot.value),
                     parameters,
                     indent,
+                )
+            }
+            ValueKind::LoadRefSlot { base, slot } => {
+                let Type::Ref(table) = base.value.ty else {
+                    unreachable!("verified reference slot base")
+                };
+                let field = self.slot(table, slot.value);
+                let identity = self
+                    .identity_field(table)
+                    .expect("verified identity field");
+                let table_label = &self.declarations[&table].name.value;
+                let rows = table_name(table);
+                let identity = ident(&identity.name.value);
+                let span = span_literal(&op.span);
+                let inner = format!("{indent}    ");
+                let reference = self.value(base, parameters, &inner);
+                let value = owned(
+                    format!("__sf_target.{}", ident(&field.name.value)),
+                    &field.ty.value,
+                );
+                format!(
+                    "{{\n{inner}let __sf_reference = {reference};\n\
+                     {inner}let __sf_target = self.{rows}.iter().find(|row| row.{identity} == __sf_reference)\n\
+                     {inner}    .ok_or(Error::MissingTarget {{ table: {table_label:?}, span: {span} }})?;\n\
+                     {inner}{value}\n{indent}}}"
                 )
             }
             ValueKind::ReadField { base, field } => {

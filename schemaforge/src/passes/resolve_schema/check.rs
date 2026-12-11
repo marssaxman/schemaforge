@@ -1,24 +1,55 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use crate::ir::ast::Spanned;
+use crate::ir::ast::{Name, Spanned};
 
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::*;
 
-trait TypeSlot {
+trait TypeSlot: ExpressionType {
     fn recorded(&self) -> Option<&Type>;
+    fn field<'a>(
+        owner: &Name,
+        fields: &'a [Spanned<Field>],
+        field: &Spanned<Self::Field>,
+    ) -> Result<&'a Field, Diagnostic>;
 }
 
 impl TypeSlot for () {
     fn recorded(&self) -> Option<&Type> {
         None
     }
+
+    fn field<'a>(
+        owner: &Name,
+        fields: &'a [Spanned<Field>],
+        name: &Name,
+    ) -> Result<&'a Field, Diagnostic> {
+        fields
+            .iter()
+            .find(|field| field.value.name.value == name.value)
+            .map(|field| &field.value)
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    format!("unknown field {} on {}", name.value, owner.value),
+                    &name.span,
+                )
+                .with_related(&owner.span)
+            })
+    }
 }
 
 impl TypeSlot for Type {
     fn recorded(&self) -> Option<&Type> {
         Some(self)
+    }
+
+    fn field<'a>(
+        _owner: &Name,
+        fields: &'a [Spanned<Field>],
+        field: &Spanned<FieldId>,
+    ) -> Result<&'a Field, Diagnostic> {
+        find_field(fields, field)
     }
 }
 
@@ -30,7 +61,7 @@ pub(crate) fn verify_types(schema: &SchemaIr) -> Result<(), Diagnostic> {
     Checker::new(schema)?.run().map(drop)
 }
 
-struct Checker<'a, T> {
+struct Checker<'a, T: ExpressionType> {
     schema: &'a SchemaIr<T>,
     catalog: Catalog<'a>,
 }
@@ -197,27 +228,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     ) -> Result<Spanned<Statement>, Diagnostic> {
         let value = match &stmt.value {
             Statement::Let(binding) => {
-                let expected = binding.annotation.as_ref().map(|ty| &ty.value);
-                let value =
-                    self.expression(&binding.value, expected, locals)?;
-                let ty = binding
-                    .annotation
-                    .clone()
-                    .unwrap_or_else(|| Spanned::new(value.value.ty.clone()));
-                locals.enter(&copy_span(
-                    stmt,
-                    Binding {
-                        id: binding.id,
-                        name: binding.name.clone(),
-                        ty,
-                    },
-                ))?;
-                Statement::Let(Let {
-                    id: binding.id,
-                    name: binding.name.clone(),
-                    annotation: binding.annotation.clone(),
-                    value,
-                })
+                Statement::Let(self.let_binding(binding, &stmt.span, locals)?)
             }
             Statement::Update { rows, fields } => {
                 if fields.is_empty() {
@@ -303,6 +314,34 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         Ok(copy_span(stmt, value))
     }
 
+    fn let_binding(
+        &self,
+        binding: &Let<Expr<T>>,
+        span: &Span,
+        locals: &mut Locals,
+    ) -> Result<Let<Expr>, Diagnostic> {
+        let expected = binding.annotation.as_ref().map(|ty| &ty.value);
+        let value = self.expression(&binding.value, expected, locals)?;
+        let ty = binding
+            .annotation
+            .clone()
+            .unwrap_or_else(|| Spanned::new(value.value.ty.clone()));
+        locals.enter(&Spanned {
+            value: Binding {
+                id: binding.id,
+                name: binding.name.clone(),
+                ty,
+            },
+            span: span.clone(),
+        })?;
+        Ok(Let {
+            id: binding.id,
+            name: binding.name.clone(),
+            annotation: binding.annotation.clone(),
+            value,
+        })
+    }
+
     fn expression(
         &self,
         expr: &Expr<T>,
@@ -323,24 +362,42 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 self.literal_type(value, expected, &expr.span)?,
                 ExprKind::Literal(value.clone()),
             ),
+            ExprKind::Body(body) => {
+                let bindings = body
+                    .bindings
+                    .iter()
+                    .map(|binding| {
+                        let local = self.let_binding(
+                            &binding.value,
+                            &binding.span,
+                            locals,
+                        )?;
+                        Ok(copy_span(binding, local))
+                    })
+                    .collect::<Result<Vec<_>, Diagnostic>>()?;
+                let result = Box::new(self.expression(
+                    &body.result,
+                    expected,
+                    locals,
+                )?);
+                for binding in &bindings {
+                    locals.visible.remove(&binding.value.id);
+                }
+                (
+                    result.value.ty.clone(),
+                    ExprKind::Body(ExpressionBody { bindings, result }),
+                )
+            }
             ExprKind::Field { base, field } => {
                 let base = self.expression(base, None, locals)?;
-                let fields = match base.value.ty {
-                    Type::Named(id) => self.catalog.record(id, &base.span)?,
-                    Type::Row(id) => self.catalog.table(id, &base.span)?,
-                    _ => {
-                        return Err(Diagnostic::new(
-                            "field access requires a record or row value",
-                            &field.span,
-                        ))
-                    }
-                };
-                let declaration = find_field(fields, field)?;
+                let (owner, fields) =
+                    self.catalog.field_owner(&base.value.ty, &field.span)?;
+                let declaration = T::field(owner, fields, field)?;
                 (
                     declaration.ty.value.clone(),
                     ExprKind::Field {
                         base: Box::new(base),
-                        field: field.clone(),
+                        field: copy_span(field, declaration.id),
                     },
                 )
             }
@@ -554,9 +611,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         b: &Expr<T>,
         locals: &mut Locals,
     ) -> Result<(Expr, Expr), Diagnostic> {
-        if matches!(a.value.kind, ExprKind::Literal(_))
-            && !matches!(b.value.kind, ExprKind::Literal(_))
-        {
+        if yields_literal(a) && !yields_literal(b) {
             let b = self.expression(b, None, locals)?;
             let a = self.expression(a, Some(&b.value.ty), locals)?;
             Ok((a, b))
@@ -673,6 +728,14 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             .with_related(&missing.value.name.span));
         }
         Ok(fields)
+    }
+}
+
+fn yields_literal<T: ExpressionType>(expr: &Expr<T>) -> bool {
+    match &expr.value.kind {
+        ExprKind::Literal(_) => true,
+        ExprKind::Body(body) => yields_literal(&body.result),
+        _ => false,
     }
 }
 

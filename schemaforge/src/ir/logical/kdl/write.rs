@@ -9,7 +9,9 @@ use crate::ir::schema::kdl::write::{
     write_filter, write_let, write_literal, write_rows, write_selector,
     write_table,
 };
-use crate::ir::schema::kdl::write::{write_bulk_source, write_first};
+use crate::ir::schema::kdl::write::{
+    write_bulk_source, write_expression_body, write_first,
+};
 
 use super::super::types::*;
 
@@ -106,6 +108,10 @@ fn value(op: &ValueOp) -> KdlNode {
     let mut children = vec![node("type", [type_node(&op.value.ty)])];
     let head = match &op.value.kind {
         ValueKind::Local(local) => id("local", local.0),
+        ValueKind::Body(body) => {
+            children.extend(write_expression_body(body, value));
+            KdlNode::new("expression-body")
+        }
         ValueKind::ReadField { base, field } => {
             children.push(with_span(
                 id("member", field.value.0),

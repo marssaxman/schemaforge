@@ -4,7 +4,7 @@ use std::ops::Range;
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, Diagnostic, Field, LocalId, Scalar, Scan, Type,
+    Binding, Diagnostic, Field, Let, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
@@ -76,28 +76,12 @@ impl Verifier<'_> {
                 for stmt in &body.value {
                     match &stmt.value {
                         Statement::Let(local) => {
-                            self.value(
-                                &local.value,
+                            self.let_binding(
+                                local,
+                                &stmt.span,
                                 &mut scope,
                                 Context::Mutable,
                             )?;
-                            if let Some(ty) = &local.annotation {
-                                self.catalog.expect_type(
-                                    &ty.value,
-                                    &local.value.value.ty,
-                                    &local.value.span,
-                                )?;
-                            }
-                            scope.bind(&Spanned {
-                                value: Binding {
-                                    id: local.id,
-                                    name: local.name.clone(),
-                                    ty: Spanned::new(
-                                        local.value.value.ty.clone(),
-                                    ),
-                                },
-                                span: stmt.span.clone(),
-                            })?;
                         }
                         Statement::Update { rows, fields } => {
                             let table = &rows.source.value.table;
@@ -238,6 +222,32 @@ impl Verifier<'_> {
         Ok(())
     }
 
+    fn let_binding(
+        &self,
+        local: &Let<ValueOp>,
+        span: &Option<std::ops::Range<usize>>,
+        scope: &mut Scope,
+        context: Context,
+    ) -> Result<(), Diagnostic> {
+        self.value(&local.value, scope, context)?;
+        let ty = &local.value.value.ty;
+        if let Some(annotation) = &local.annotation {
+            self.catalog.expect_type(
+                &annotation.value,
+                ty,
+                &local.value.span,
+            )?;
+        }
+        scope.bind(&Spanned {
+            value: Binding {
+                id: local.id,
+                name: local.name.clone(),
+                ty: Spanned::new(ty.clone()),
+            },
+            span: span.clone(),
+        })
+    }
+
     fn value(
         &self,
         value: &ValueOp,
@@ -246,6 +256,25 @@ impl Verifier<'_> {
     ) -> Result<(), Diagnostic> {
         let ty = &value.value.ty;
         match &value.value.kind {
+            ValueKind::Body(body) => {
+                for binding in &body.bindings {
+                    self.let_binding(
+                        &binding.value,
+                        &binding.span,
+                        scope,
+                        context,
+                    )?;
+                }
+                self.value(&body.result, scope, context)?;
+                for binding in &body.bindings {
+                    scope.visible.remove(&binding.value.id);
+                }
+                self.catalog.expect_type(
+                    ty,
+                    &body.result.value.ty,
+                    &body.result.span,
+                )
+            }
             ValueKind::Compute(compute) => {
                 for input in compute.inputs() {
                     self.value(input, scope, context)?;
@@ -284,16 +313,8 @@ impl Verifier<'_> {
             }
             ValueKind::ReadField { base, field } => {
                 self.value(base, scope, context)?;
-                let fields = match base.value.ty {
-                    Type::Named(id) => self.catalog.record(id, &base.span)?,
-                    Type::Row(id) => self.catalog.table(id, &base.span)?,
-                    _ => {
-                        return Err(Diagnostic::new(
-                            "field read requires a record or row",
-                            &base.span,
-                        ))
-                    }
-                };
+                let (_, fields) =
+                    self.catalog.field_owner(&base.value.ty, &field.span)?;
                 let decl = find_field(fields, field)?;
                 self.catalog
                     .expect_type(&decl.ty.value, ty, &value.span)

@@ -1,7 +1,9 @@
-// Line lookup slice of examples/codespan.schemaforge.
+// Candidate based on docs/case-studies/codespan.md. The host supplies
+// the UTF-8 byte length and one (ordinal, start) record per line.
 dialect 1;
 schema source_lines;
 
+// Copiable host value; a shared handle can avoid copying the underlying resource.
 opaque Source;
 
 type LineStart = { ordinal: i64, start: i64 };
@@ -38,11 +40,29 @@ query line_index(file: ref<File>, byte: i64) -> optional<i64> {
   select first line.ordinal
 }
 
+query line_start(file: ref<File>, ordinal: i64) -> optional<i64> {
+  from line in Line
+  where line.file == file and line.ordinal == ordinal
+  select maybe_one line.start
+}
+
 query next_line_start(file: ref<File>, ordinal: i64) -> optional<i64> {
   from line in Line
   where line.file == file and line.ordinal > ordinal
   order by line.ordinal
   select first line.start
+}
+
+query line_range(file: ref<File>, ordinal: i64) -> optional<ByteRange> {
+  from line in Line
+  where line.file == file and line.ordinal == ordinal
+  select maybe_one ByteRange({
+    start = line.start,
+    end = (
+      let next = next_line_start(file, ordinal);
+      if exists next then require next else line.file.byte_length
+    ),
+  })
 }
 
 query file_length(id: ref<File>) -> optional<i64> {
@@ -51,19 +71,7 @@ query file_length(id: ref<File>) -> optional<i64> {
   select maybe_one file.byte_length
 }
 
-query range_end(file: ref<File>, next: optional<i64>) -> i64 {
-  if exists next then require next else require file_length(file)
-}
-
-query line_range(file: ref<File>, ordinal: i64) -> optional<ByteRange> {
-  from line in Line
-  where line.file == file and line.ordinal == ordinal
-  select maybe_one ByteRange({
-    start = line.start,
-    end = range_end(file, next_line_start(file, ordinal)),
-  })
-}
-
+// Return a source value the caller can retain across store edits.
 query read_source(id: ref<File>) -> optional<Source> {
   from file in File
   where file.id == id

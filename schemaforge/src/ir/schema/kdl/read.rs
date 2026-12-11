@@ -194,6 +194,9 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
     let ty = node.child(|raw| wrapper(raw, "type", plain_type))?;
     let kind = match node.tag {
         "local" => ExprKind::Local(LocalId(id(&mut node)?)),
+        "expression-body" => {
+            ExprKind::Body(read_expression_body(&mut node, expression)?)
+        }
         "field" => ExprKind::Field {
             field: node.child(|raw| reference(raw, "member", FieldId))?,
             base: Box::new(node.child(expression)?),
@@ -282,6 +285,23 @@ pub(in crate::ir) fn read_let<V>(
         })?,
         value: node.child(read)?,
     })
+}
+
+pub(in crate::ir) fn read_expression_body<V>(
+    node: &mut Node,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
+) -> Result<ExpressionBody<V>, Error> {
+    let bindings = node.child(|raw| {
+        let mut bindings = Node::named(raw, "bindings")?;
+        let values = bindings.children(|raw| {
+            let mut binding = Node::named(raw, "let")?;
+            let value = read_let(&mut binding, &read)?;
+            binding.finish(value)
+        })?;
+        Ok(bindings.finish(values)?.value)
+    })?;
+    let result = Box::new(node.child(read)?);
+    Ok(ExpressionBody { bindings, result })
 }
 
 pub(in crate::ir) fn read_filter<V>(

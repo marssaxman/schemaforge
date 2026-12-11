@@ -102,10 +102,7 @@ impl Binder<'_, '_> {
             } => {
                 let (parameters, mut scope) = self.parameters(parameters)?;
                 let result = self.ty(result)?;
-                if !body.value.bindings.is_empty() {
-                    return Err(unsupported("local let bindings", &body.span));
-                }
-                let value = self.expression(&body.value.result, &mut scope)?;
+                let value = self.expression_body(body, &mut scope)?;
                 DeclKind::Query {
                     parameters,
                     result,
@@ -272,17 +269,7 @@ impl Binder<'_, '_> {
     ) -> Result<Spanned<Statement<()>>, Diagnostic> {
         let value = match &stmt.value {
             ast::StmtKind::Let(local) => {
-                let annotation =
-                    local.ty.as_ref().map(|ty| self.ty(ty)).transpose()?;
-                let value = self.expression(&local.value, scope)?;
-                let id =
-                    self.bind_local(scope, &local.name, annotation.clone())?;
-                Statement::Let(Let {
-                    id,
-                    name: local.name.clone(),
-                    annotation,
-                    value,
-                })
+                Statement::Let(self.let_binding(local, scope)?)
             }
             ast::StmtKind::Update {
                 cardinality: None,
@@ -373,6 +360,50 @@ impl Binder<'_, '_> {
         Ok(with_span(stmt, value))
     }
 
+    fn let_binding(
+        &self,
+        local: &ast::LetBindingData,
+        scope: &mut Scope,
+    ) -> Result<Let<Expr<()>>, Diagnostic> {
+        let annotation = local.ty.as_ref().map(|ty| self.ty(ty)).transpose()?;
+        let value = self.expression(&local.value, scope)?;
+        let id = self.bind_local(scope, &local.name, annotation.clone())?;
+        Ok(Let {
+            id,
+            name: local.name.clone(),
+            annotation,
+            value,
+        })
+    }
+
+    fn expression_body(
+        &self,
+        body: &ast::ExpressionBody,
+        scope: &mut Scope,
+    ) -> Result<Expr<()>, Diagnostic> {
+        if body.value.bindings.is_empty() {
+            return self.expression(&body.value.result, scope);
+        }
+        let outer = scope.locals.len();
+        let bindings = body
+            .value
+            .bindings
+            .iter()
+            .map(|binding| {
+                Ok(with_span(binding, self.let_binding(&binding.value, scope)?))
+            })
+            .collect::<Result<_, Diagnostic>>()?;
+        let result = Box::new(self.expression(&body.value.result, scope)?);
+        scope.locals.truncate(outer);
+        Ok(with_span(
+            body,
+            Expression {
+                ty: (),
+                kind: ExprKind::Body(ExpressionBody { bindings, result }),
+            },
+        ))
+    }
+
     fn expression(
         &self,
         expr: &ast::Expr,
@@ -394,40 +425,13 @@ impl Binder<'_, '_> {
             ast::ExprKind::Bool(value) => {
                 ExprKind::Literal(Literal::Bool(*value))
             }
-            ast::ExprKind::Field { base, name } => {
-                let ast::ExprKind::Name(local) = &base.value else {
-                    return Err(unsupported(
-                        "field access on this expression",
-                        &base.span,
-                    ));
-                };
-                let binding = self.local(scope, local)?;
-                let Some(ty) = &binding.ty else {
-                    return Err(unsupported(
-                        "field access on an inferred local",
-                        &name.span,
-                    ));
-                };
-                let (Type::Named(owner) | Type::Row(owner)) = &ty.value else {
-                    return Err(Diagnostic::new(
-                        "field access requires a record or row value",
-                        &name.span,
-                    ));
-                };
-                let symbol = self.symbol_for(*owner);
-                let field = self.field(symbol, name)?;
-                let base = with_span(
-                    base,
-                    Expression {
-                        ty: (),
-                        kind: ExprKind::Local(binding.id),
-                    },
-                );
-                ExprKind::Field {
-                    base: Box::new(base),
-                    field,
-                }
+            ast::ExprKind::Group(body) => {
+                return self.expression_body(body, scope);
             }
+            ast::ExprKind::Field { base, name } => ExprKind::Field {
+                base: Box::new(self.expression(base, scope)?),
+                field: name.clone(),
+            },
             ast::ExprKind::Unary { operator, operand }
                 if operator.value == ast::UnaryOp::Require =>
             {
@@ -835,12 +839,6 @@ impl Binder<'_, '_> {
                     &name.span,
                 )
             })
-    }
-
-    fn symbol_for(&self, id: DeclId) -> &Symbol<'_> {
-        let decl =
-            &self.declarations.input.schema.value.declarations[id.0 as usize];
-        &self.declarations.symbols[declaration_name(decl).value.as_str()]
     }
 }
 

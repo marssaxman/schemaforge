@@ -7,7 +7,9 @@ use crate::ir::schema::kdl::read::{
     read_compute, read_filter, read_let, read_rows, read_selector, read_table,
     reference, result_type, table,
 };
-use crate::ir::schema::kdl::read::{read_bulk, read_first};
+use crate::ir::schema::kdl::read::{
+    read_bulk, read_expression_body, read_first,
+};
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
 use crate::Error;
 
@@ -106,6 +108,9 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
     let ty = node.child(|raw| wrapper(raw, "type", plain_type))?;
     let kind = match node.tag {
         "local" => ValueKind::Local(LocalId(id(&mut node)?)),
+        "expression-body" => {
+            ValueKind::Body(read_expression_body(&mut node, value)?)
+        }
         "read-field" => ValueKind::ReadField {
             field: node.child(|raw| reference(raw, "member", FieldId))?,
             base: Box::new(node.child(value)?),

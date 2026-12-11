@@ -88,6 +88,7 @@ pub(super) fn span_literal(span: &Option<Range<usize>>) -> String {
 pub(super) const ERROR_API: &str = r#"#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     MissingValue { span: Option<(usize, usize)> },
+    MissingTarget { table: &'static str, span: Option<(usize, usize)> },
     MultipleMatches { span: Option<(usize, usize)> },
     CountOverflow { span: Option<(usize, usize)> },
     IntegerOverflow { span: Option<(usize, usize)> },

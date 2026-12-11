@@ -69,29 +69,42 @@ impl Scalar {
     }
 }
 
+/// Binding records field names. Type checking resolves them to field IDs.
+pub trait ExpressionType {
+    type Field: Clone + std::fmt::Debug + PartialEq + Eq;
+}
+
+impl ExpressionType for () {
+    type Field = String;
+}
+
+impl ExpressionType for Type {
+    type Field = FieldId;
+}
+
 /// The bound form uses the same operation tree with empty expression type slots.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SchemaIr<T = Type> {
+pub struct SchemaIr<T: ExpressionType = Type> {
     pub name: Name,
     pub span: Option<Range<usize>>,
     pub declarations: Vec<Spanned<Declaration<T>>>,
 }
 
-impl<T> SchemaIr<T> {
+impl<T: ExpressionType> SchemaIr<T> {
     pub fn declaration(&self, id: DeclId) -> Option<&Spanned<Declaration<T>>> {
         self.declarations.iter().find(|decl| decl.value.id == id)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Declaration<T = Type> {
+pub struct Declaration<T: ExpressionType = Type> {
     pub id: DeclId,
     pub name: Name,
     pub kind: DeclKind<T>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DeclKind<T = Type> {
+pub enum DeclKind<T: ExpressionType = Type> {
     Record(Vec<Spanned<Field>>),
     Opaque,
     Table(Table),
@@ -136,6 +149,12 @@ pub struct Let<V> {
     pub name: Name,
     pub annotation: Option<Spanned<Type>>,
     pub value: V,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpressionBody<V> {
+    pub bindings: Vec<Spanned<Let<V>>>,
+    pub result: Box<V>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,7 +248,7 @@ impl<V> Compute<V> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Statement<T = Type> {
+pub enum Statement<T: ExpressionType = Type> {
     Let(Let<Expr<T>>),
     Insert(Insert<T>),
     BulkInsert(BulkInsert<Expr<T>, Insert<T>>),
@@ -244,17 +263,18 @@ pub enum Statement<T = Type> {
 pub type Expr<T = Type> = Spanned<Expression<T>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Expression<T = Type> {
+pub struct Expression<T: ExpressionType = Type> {
     pub ty: T,
     pub kind: ExprKind<T>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ExprKind<T = Type> {
+pub enum ExprKind<T: ExpressionType = Type> {
     Local(LocalId),
+    Body(ExpressionBody<Expr<T>>),
     Field {
         base: Box<Expr<T>>,
-        field: Spanned<FieldId>,
+        field: Spanned<T::Field>,
     },
     Literal(Literal),
     Compute(Compute<Expr<T>>),
@@ -320,13 +340,13 @@ pub struct Scan {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Insert<T = Type> {
+pub struct Insert<T: ExpressionType = Type> {
     pub table: Spanned<DeclId>,
     pub fields: Vec<Spanned<Assignment<T>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Assignment<T = Type> {
+pub struct Assignment<T: ExpressionType = Type> {
     pub field: Spanned<FieldId>,
     pub value: Expr<T>,
 }

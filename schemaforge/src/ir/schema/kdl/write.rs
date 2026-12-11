@@ -162,6 +162,10 @@ fn expression(value: &Expr) -> KdlNode {
     let mut children = vec![node("type", [type_node(&value.value.ty)])];
     let head = match &value.value.kind {
         ExprKind::Local(local) => id("local", local.0),
+        ExprKind::Body(body) => {
+            children.extend(write_expression_body(body, expression));
+            KdlNode::new("expression-body")
+        }
         ExprKind::Field { base, field } => {
             children.push(with_span(
                 id("member", field.value.0),
@@ -263,6 +267,16 @@ pub(in crate::ir) fn write_let<V>(
             .chain(annotation)
             .chain(once(write(&binding.value))),
     )
+}
+
+pub(in crate::ir) fn write_expression_body<V>(
+    body: &ExpressionBody<V>,
+    write: impl Fn(&V) -> KdlNode,
+) -> [KdlNode; 2] {
+    let bindings = body.bindings.iter().map(|binding| {
+        with_span(write_let(&binding.value, &write), binding.span.as_ref())
+    });
+    [node("bindings", bindings), write(&body.result)]
 }
 
 pub(in crate::ir) fn write_filter<'a, V>(

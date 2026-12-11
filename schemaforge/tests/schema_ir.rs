@@ -100,16 +100,38 @@ fn collection_rejects_duplicate_declarations() {
 }
 
 #[test]
-fn binding_reports_unknown_fields_on_the_field_token() {
+fn schema_resolution_reports_unknown_fields_on_the_field_token() {
     for (old, new) in [
         ("person.id", "person.missing"),
         ("age = age", "missing = age"),
     ] {
         let source = PEOPLE.replace(old, new);
         let ast = parse(&source);
-        let err = bind(&collect(&ast).unwrap()).unwrap_err();
+        let err = schemaforge::passes::resolve_schema::run(&ast).unwrap_err();
         assert_eq!(err.message, "unknown field missing on people");
         assert_eq!(err.span, Some(at(&source, "missing")));
+        assert_eq!(err.related, Some(after(&source, "table ", "people")));
+    }
+}
+
+#[test]
+fn expression_body_bindings_are_visible_only_in_source_order_and_scope() {
+    let header = "dialect 1; schema test;";
+    let source = format!(
+        "{header} query result() -> u8 {{ let x: u8 = (let y = 100; 1); let y = x; y }}"
+    );
+    let typed =
+        schemaforge::passes::resolve_schema::run(&parse(&source)).unwrap();
+    assert_eq!(
+        schema::parse_kdl(&schema::print_kdl(&typed)).unwrap(),
+        typed
+    );
+
+    for body in ["let x = y; let y = 1; x", "let x = (let y = 1; y); y"] {
+        let source = format!("{header} query result() -> i64 {{ {body} }}");
+        let err = schemaforge::passes::resolve_schema::run(&parse(&source))
+            .unwrap_err();
+        assert_eq!(err.message, "unknown value y");
     }
 }
 
@@ -175,6 +197,18 @@ query add() -> ref<Entry> { insert Entry { label = "hello" } }
         Some(at(source, r#"insert Entry { label = "hello" }"#))
     );
     assert!(schema::parse_kdl(&schema::print_kdl(&typed)).is_err());
+
+    let nested = source.replace(
+        r#"insert Entry { label = "hello" }"#,
+        r#"let entry = (let inserted = insert Entry { label = "hello" }; inserted); entry"#,
+    );
+    let err =
+        schemaforge::passes::resolve_schema::run(&parse(&nested)).unwrap_err();
+    assert_eq!(err.message, "insert requires a mutable context");
+    assert_eq!(
+        err.span,
+        Some(at(&nested, r#"insert Entry { label = "hello" }"#))
+    );
 
     let source = source.replace("query add() -> ref<Entry> { insert Entry { label = \"hello\" } }",
         "proc add() -> ref<Entry> { return insert Entry { label = \"hello\" }; }");

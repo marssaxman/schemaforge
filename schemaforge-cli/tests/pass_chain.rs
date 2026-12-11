@@ -35,7 +35,13 @@ fn cataclysm_edit_round_trips_through_the_public_passes() {
 
 #[test]
 fn codespan_lookup_round_trips_through_the_public_passes() {
-    round_trip(&fixture("codespan").join("source_lines.schemaforge"));
+    let physical =
+        round_trip(&fixture("codespan").join("source_lines.schemaforge"));
+    let serialized = plan::print_kdl(&physical);
+    let invalid = serialized.replacen("load-ref-slot", "load-slot", 1);
+    assert_ne!(invalid, serialized);
+    let error = plan::parse_kdl(&invalid).unwrap_err();
+    assert!(error.to_string().contains("slot load requires a table row"));
 }
 
 fn round_trip(path: &Path) -> plan::PlanIr {

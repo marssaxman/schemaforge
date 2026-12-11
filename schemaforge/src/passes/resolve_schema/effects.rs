@@ -65,6 +65,12 @@ fn fields(
 fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
     match &expr.value.kind {
         ExprKind::Local(_) | ExprKind::Literal(_) => Ok(()),
+        ExprKind::Body(body) => {
+            for binding in &body.bindings {
+                expression(&binding.value.value, context)?;
+            }
+            expression(&body.result, context)
+        }
         ExprKind::Field { base, .. } => expression(base, context),
         ExprKind::Construct {
             fields: assignments,

@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use crate::ir::ast::Spanned;
 use crate::ir::schema::{
-    BulkInsert, DeclId, Diagnostic, FieldId, Let, OrderKey, Rows, Type,
+    BulkInsert, DeclId, Diagnostic, ExpressionBody, FieldId, Let, OrderKey,
+    Rows, Type,
 };
 use crate::ir::{logical, plan};
 
@@ -173,11 +174,24 @@ impl Planner {
     ) -> Result<plan::ValueOp, Diagnostic> {
         let kind = match &input.value.kind {
             logical::ValueKind::Local(id) => plan::ValueKind::Local(*id),
+            logical::ValueKind::Body(body) => plan::ValueKind::Body(ExpressionBody {
+                bindings: body.bindings.iter().map(|binding| {
+                    let local = &binding.value;
+                    Ok(at(binding, Let {
+                        id: local.id,
+                        name: local.name.clone(),
+                        annotation: local.annotation.clone(),
+                        value: self.value(&local.value)?,
+                    }))
+                }).collect::<Result<_, Diagnostic>>()?,
+                result: Box::new(self.value(&body.result)?),
+            }),
             logical::ValueKind::Literal(literal) => plan::ValueKind::Literal(literal.clone()),
             logical::ValueKind::ReadField { base, field } => {
                 let base = Box::new(self.value(base)?);
                 match base.value.ty {
                     Type::Row(table) => plan::ValueKind::LoadSlot { base, slot: self.slot(table, field)? },
+                    Type::Ref(table) => plan::ValueKind::LoadRefSlot { base, slot: self.slot(table, field)? },
                     _ => plan::ValueKind::ReadField { base, field: field.clone() },
                 }
             }

@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
-    Binding, BulkInsert, Compute, DeclId, Field, FieldId, Let, Literal,
-    LocalId, OrderKey, Rows, Table, Type,
+    Binding, BulkInsert, Compute, DeclId, ExpressionBody, Field, FieldId, Let,
+    Literal, LocalId, OrderKey, Rows, Table, Type,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +61,7 @@ pub struct Value {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValueKind {
     Local(LocalId),
+    Body(ExpressionBody<ValueOp>),
     ReadField {
         base: Box<ValueOp>,
         field: Spanned<FieldId>,

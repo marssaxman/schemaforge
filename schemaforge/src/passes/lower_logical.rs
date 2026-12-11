@@ -55,12 +55,9 @@ fn declaration(
 
 fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
     let statement = match &input.value {
-        schema::Statement::Let(binding) => ir::Statement::Let(schema::Let {
-            id: binding.id,
-            name: binding.name.clone(),
-            annotation: binding.annotation.clone(),
-            value: value(&binding.value),
-        }),
+        schema::Statement::Let(binding) => {
+            ir::Statement::Let(let_binding(binding))
+        }
         schema::Statement::Update { rows, fields } => ir::Statement::Update {
             rows: lower_rows(rows),
             fields: fields.iter().map(field_value).collect(),
@@ -88,6 +85,18 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
 fn value(input: &schema::Expr) -> ir::ValueOp {
     let kind = match &input.value.kind {
         schema::ExprKind::Local(id) => ir::ValueKind::Local(*id),
+        schema::ExprKind::Body(body) => {
+            ir::ValueKind::Body(schema::ExpressionBody {
+                bindings: body
+                    .bindings
+                    .iter()
+                    .map(|binding| {
+                        with_span(binding, let_binding(&binding.value))
+                    })
+                    .collect(),
+                result: Box::new(value(&body.result)),
+            })
+        }
         schema::ExprKind::Literal(literal) => {
             ir::ValueKind::Literal(literal.clone())
         }
@@ -165,6 +174,17 @@ fn lower_rows(rows: &schema::Rows<schema::Expr>) -> schema::Rows<ir::ValueOp> {
     schema::Rows {
         source: rows.source.clone(),
         filter: rows.filter.as_ref().map(|filter| Box::new(value(filter))),
+    }
+}
+
+fn let_binding(
+    binding: &schema::Let<schema::Expr>,
+) -> schema::Let<ir::ValueOp> {
+    schema::Let {
+        id: binding.id,
+        name: binding.name.clone(),
+        annotation: binding.annotation.clone(),
+        value: value(&binding.value),
     }
 }
 
