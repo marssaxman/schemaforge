@@ -69,3 +69,7 @@ query read_source(id: ref<File>) -> optional<Source> {
   where file.id == id
   select maybe_one file.source
 }
+
+query all_file_ids() -> seq<ref<File>> {
+  from file in File select file.id
+}

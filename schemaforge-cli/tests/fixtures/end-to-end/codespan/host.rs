@@ -7,6 +7,8 @@ struct Source(Arc<[u8]>);
 
 type Db = schemaforge_generated_source_lines::Db<Source>;
 
+const SOURCE: &str = include_str!("source_lines.schemaforge");
+
 #[test]
 fn empty_lines_have_present_ranges() {
     let mut db = Db::new();
@@ -110,6 +112,74 @@ fn source_handle_outlives_edits_and_the_store() {
 
     drop(db);
     assert_eq!(&*retained.0, b"first");
+}
+
+#[test]
+fn rejected_line_batch_rolls_back_the_file_insert() {
+    for (field, ordinal, start) in [("ordinal", 0, 2), ("start", 1, 0)] {
+        let mut db = Db::new();
+        let add_file = |db: &mut Db, ordinal, start| {
+            db.add_file(
+                b"same-name.rs".to_vec(),
+                3,
+                Source(Arc::from(&b"x\ny"[..])),
+                vec![
+                    LineStart {
+                        ordinal: 0,
+                        start: 0,
+                    },
+                    LineStart { ordinal, start },
+                ],
+            )
+        };
+        let original = add_file(&mut db, 1, 2).expect("add the original file");
+
+        let error = add_file(&mut db, ordinal, start).unwrap_err();
+        let Error::Unique {
+            table,
+            fields,
+            edit: Some((edit_start, edit_end)),
+            constraint: Some((constraint_start, constraint_end)),
+        } = error
+        else {
+            panic!("expected uniqueness error for duplicate {field} with both spans, got {error:?}");
+        };
+        assert_eq!(table, "Line");
+        assert_eq!(fields, ["file", field]);
+        assert_eq!(
+            &SOURCE[edit_start..edit_end],
+            concat!(
+                "insert Line\n",
+                "    from line in starts\n",
+                "    values { file = file, ordinal = line.ordinal, start = line.start };"
+            )
+        );
+        assert_eq!(
+            &SOURCE[constraint_start..constraint_end],
+            format!("unique (file, {field})")
+        );
+
+        assert_eq!(db.all_file_ids().unwrap(), vec![original]);
+        assert_eq!(
+            db.line_range(original, 0).unwrap(),
+            Some(ByteRange { start: 0, end: 2 })
+        );
+        assert_eq!(
+            db.line_range(original, 1).unwrap(),
+            Some(ByteRange { start: 2, end: 3 })
+        );
+
+        let retry = add_file(&mut db, 1, 2).expect("retry with valid starts");
+        assert_ne!(original, retry);
+        let ids = db.all_file_ids().unwrap();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&original));
+        assert!(ids.contains(&retry));
+        assert_eq!(
+            db.line_range(retry, 1).unwrap(),
+            Some(ByteRange { start: 2, end: 3 })
+        );
+    }
 }
 
 fn one_line() -> Vec<LineStart> {
