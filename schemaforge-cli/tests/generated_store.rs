@@ -32,6 +32,11 @@ fn build_and_run_host(scenario: &str) {
     fs::create_dir_all(&tests).expect("create generated crate test directory");
     fs::copy(fixture.join("host.rs"), tests.join("host.rs"))
         .expect("install host test");
+    fs::copy(
+        fixture.join("schema.schemaforge"),
+        tests.join("schema.schemaforge"),
+    )
+    .expect("install schema source for host diagnostic checks");
     let host = Command::new(env!("CARGO"))
         .current_dir(&crate_dir)
         .env("CARGO_TARGET_DIR", scratch.0.join("cargo-target"))
