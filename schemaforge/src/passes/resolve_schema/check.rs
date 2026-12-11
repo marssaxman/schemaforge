@@ -315,14 +315,17 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     fields,
                 }
             }
-            Statement::Delete(rows) => {
+            Statement::Delete { rows, just_one } => {
                 self.enter_row(&rows.source, locals)?;
                 let filter = self.filter(&rows.filter, locals)?;
                 self.leave_row(&rows.source, locals);
-                Statement::Delete(Rows {
-                    source: rows.source.clone(),
-                    filter,
-                })
+                Statement::Delete {
+                    rows: Rows {
+                        source: rows.source.clone(),
+                        filter,
+                    },
+                    just_one: just_one.clone(),
+                }
             }
             Statement::Insert(insert) => {
                 Statement::Insert(self.insert(insert, locals)?)
@@ -560,8 +563,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     })
                     .collect::<Result<_, Diagnostic>>()?;
                 self.leave_row(source, locals);
-                let ty =
-                    Type::Seq(Box::new(Type::Row(source.value.table.value)));
+                let ty = take.result_type();
                 (
                     ty,
                     ExprKind::Take(Take {
@@ -569,21 +571,24 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                             source: source.clone(),
                             filter,
                         },
+                        maybe_one: take.maybe_one.clone(),
                         order,
                     }),
                 )
             }
-            ExprKind::Count(rows) => {
+            ExprKind::Count(rows) | ExprKind::ExistsRows(rows) => {
                 self.enter_row(&rows.source, locals)?;
                 let filter = self.filter(&rows.filter, locals)?;
                 self.leave_row(&rows.source, locals);
-                (
-                    Type::Scalar(Scalar::U64),
-                    ExprKind::Count(Rows {
-                        source: rows.source.clone(),
-                        filter,
-                    }),
-                )
+                let rows = Rows {
+                    source: rows.source.clone(),
+                    filter,
+                };
+                if matches!(expr.value.kind, ExprKind::ExistsRows(_)) {
+                    (Type::Scalar(Scalar::Bool), ExprKind::ExistsRows(rows))
+                } else {
+                    (Type::Scalar(Scalar::U64), ExprKind::Count(rows))
+                }
             }
             ExprKind::Insert(insert) => {
                 let ty = Type::Ref(insert.table.value);

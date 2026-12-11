@@ -177,30 +177,7 @@ impl Verifier<'_> {
                     self.let_binding(local, &statement.span, scope)?;
                 }
                 Statement::LetTake(local) => {
-                    let take = &local.value.value;
-                    let source = &take.rows.source;
-                    let table = &source.value.table;
-                    let fields =
-                        self.catalog.table(table.value, &table.span)?;
-                    if fields.iter().any(|field| field.value.identity) {
-                        return Err(Diagnostic::new("taking identity-bearing rows requires reference integrity checks", &local.value.span));
-                    }
-                    if source.value.binding.is_none() {
-                        return Err(Diagnostic::new(
-                            "take requires a row binding",
-                            &source.span,
-                        ));
-                    }
-                    self.enter_rows(source, scope)?;
-                    self.filter(&take.rows.filter, scope)?;
-                    for key in &take.order {
-                        let value = &key.value.value;
-                        self.value(value, scope)?;
-                        self.catalog
-                            .ordering_type(&value.value.ty, &value.span)?;
-                    }
-                    scope.leave_row(source.value.binding.as_ref());
-                    let ty = Type::Seq(Box::new(Type::Row(table.value)));
+                    let ty = self.take(&local.value.value, scope)?;
                     if let Some(annotation) = &local.annotation {
                         self.catalog.expect_type(
                             &annotation.value,
@@ -245,13 +222,7 @@ impl Verifier<'_> {
                     self.writes(table, inputs, scope, false)?;
                     scope.leave_row(rows.source.value.binding.as_ref());
                 }
-                Statement::Delete(rows) => {
-                    let table = &rows.source.value.table;
-                    let fields =
-                        self.catalog.table(table.value, &table.span)?;
-                    if fields.iter().any(|field| field.value.identity) {
-                        return Err(Diagnostic::new("deleting identity-bearing rows requires reference integrity checks", &statement.span));
-                    }
+                Statement::Delete { rows, .. } => {
                     self.enter_rows(&rows.source, scope)?;
                     self.filter(&rows.filter, scope)?;
                     scope.leave_row(rows.source.value.binding.as_ref());
@@ -269,6 +240,17 @@ impl Verifier<'_> {
                     }
                     self.append(&bulk.insert, scope)?;
                     scope.leave_row(bulk.binding.as_ref());
+                }
+                Statement::ReturnTake(take) => {
+                    let Some(result) = result else {
+                        return Err(Diagnostic::new(
+                            "return does not match procedure result",
+                            &statement.span,
+                        ));
+                    };
+                    let ty = self.take(&take.value, scope)?;
+                    self.catalog.expect_type(&result.value, &ty, &take.span)?;
+                    returns = true;
                 }
                 Statement::Return(value) => {
                     returns = true;
@@ -330,6 +312,29 @@ impl Verifier<'_> {
         self.catalog
             .expect_type(&result.value, &value.value.ty, &value.span)
             .map_err(|err| err.with_related(&result.span))
+    }
+
+    fn take(
+        &self,
+        take: &crate::ir::schema::Take<ValueOp>,
+        scope: &mut Scope,
+    ) -> Result<Type, Diagnostic> {
+        let source = &take.rows.source;
+        if source.value.binding.is_none() {
+            return Err(Diagnostic::new(
+                "take requires a row binding",
+                &source.span,
+            ));
+        }
+        self.enter_rows(source, scope)?;
+        self.filter(&take.rows.filter, scope)?;
+        for key in &take.order {
+            let value = &key.value.value;
+            self.value(value, scope)?;
+            self.catalog.ordering_type(&value.value.ty, &value.span)?;
+        }
+        scope.leave_row(source.value.binding.as_ref());
+        Ok(take.result_type())
     }
 
     fn append(
@@ -473,12 +478,18 @@ impl Verifier<'_> {
                 )?;
                 self.catalog.expect_type(&expected, ty, &op.span)
             }
-            ValueKind::Count(rows) => {
+            ValueKind::Count(rows) | ValueKind::ExistsRows(rows) => {
                 self.enter_rows(&rows.source, scope)?;
                 self.filter(&rows.filter, scope)?;
                 scope.leave_row(rows.source.value.binding.as_ref());
                 self.catalog.expect_type(
-                    &Type::Scalar(Scalar::U64),
+                    &Type::Scalar(
+                        if matches!(&op.value.kind, ValueKind::ExistsRows(_)) {
+                            Scalar::Bool
+                        } else {
+                            Scalar::U64
+                        },
+                    ),
                     ty,
                     &op.span,
                 )

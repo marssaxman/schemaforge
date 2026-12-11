@@ -6,12 +6,13 @@ use crate::ir::ast::Spanned;
 use crate::ir::kdl::{node, with_children, with_span};
 use crate::ir::schema::kdl::write::{
     binding, compute_parts, field, id, name, result_type, table, type_node,
-    write_call, write_filter, write_if, write_let, write_literal, write_rows,
-    write_selector, write_take, write_unique,
+    write_call, write_filter, write_if, write_just_one, write_let,
+    write_literal, write_rows, write_selector, write_take, write_unique,
 };
 use crate::ir::schema::kdl::write::{
     write_bulk_source, write_expression_body, write_first,
 };
+use crate::ir::schema::Take;
 
 use super::super::types::*;
 
@@ -93,12 +94,7 @@ fn statement(stmt: &Spanned<Statement>) -> KdlNode {
         ),
         Statement::Let(binding) => write_let(binding, value),
         Statement::LetTake(binding) => {
-            let mut result = write_let(binding, |take| {
-                with_span(
-                    node("take", write_take(&take.value, value)),
-                    take.span.as_ref(),
-                )
-            });
+            let mut result = write_let(binding, take);
             result.set_name("let-take");
             result
         }
@@ -122,15 +118,24 @@ fn statement(stmt: &Spanned<Statement>) -> KdlNode {
         } => node(
             "update",
             write_rows(rows, value)
-                .chain(just_one.iter().map(|selector| {
-                    with_span(KdlNode::new("just-one"), selector.span.as_ref())
-                }))
+                .chain(just_one.iter().map(write_just_one))
                 .chain(inputs.iter().map(slot_value)),
         ),
-        Statement::Delete(rows) => node("delete", write_rows(rows, value)),
+        Statement::Delete { rows, just_one } => node(
+            "delete",
+            write_rows(rows, value).chain(just_one.iter().map(write_just_one)),
+        ),
+        Statement::ReturnTake(input) => node("return-take", [take(input)]),
         Statement::Return(result) => node("return", result.iter().map(value)),
     };
     with_span(statement, stmt.span.as_ref())
+}
+
+fn take(input: &Spanned<Take<ValueOp>>) -> KdlNode {
+    with_span(
+        node("take", write_take(&input.value, value)),
+        input.span.as_ref(),
+    )
 }
 
 fn append_children(append: &Append) -> impl Iterator<Item = KdlNode> + '_ {
@@ -177,6 +182,10 @@ fn value(op: &ValueOp) -> KdlNode {
             let (tag, operands) = compute_parts(compute, value);
             children.extend(operands);
             KdlNode::new(tag)
+        }
+        ValueKind::ExistsRows(rows) => {
+            children.extend(write_rows(rows, value));
+            KdlNode::new("exists-rows")
         }
         ValueKind::Count(rows) => {
             children.extend(write_rows(rows, value));

@@ -86,9 +86,10 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
             rows: lower_rows(rows),
             fields: fields.iter().map(field_value).collect(),
         },
-        schema::Statement::Delete(rows) => {
-            ir::Statement::Delete(lower_rows(rows))
-        }
+        schema::Statement::Delete { rows, just_one } => ir::Statement::Delete {
+            rows: lower_rows(rows),
+            just_one: just_one.clone(),
+        },
         schema::Statement::Insert(input) => {
             ir::Statement::Insert(insert(input))
         }
@@ -136,6 +137,7 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
         }
         schema::ExprKind::Take(take) => ir::ValueKind::Take(schema::Take {
             rows: lower_rows(&take.rows),
+            maybe_one: take.maybe_one.clone(),
             order: take
                 .order
                 .iter()
@@ -150,6 +152,9 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                 })
                 .collect(),
         }),
+        schema::ExprKind::ExistsRows(rows) => {
+            ir::ValueKind::ExistsRows(lower_rows(rows))
+        }
         schema::ExprKind::Count(rows) => ir::ValueKind::Count(lower_rows(rows)),
         schema::ExprKind::Compute(compute) => ir::ValueKind::Compute(
             compute

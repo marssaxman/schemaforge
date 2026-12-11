@@ -64,12 +64,16 @@ pub enum Statement {
     Call(Call<ValueOp>),
     LetInsert(Let<Spanned<Append>>),
     LetTake(Let<Spanned<Take<ValueOp>>>),
+    ReturnTake(Spanned<Take<ValueOp>>),
     Update {
         rows: Rows<ValueOp>,
         just_one: Option<Spanned<()>>,
         inputs: Vec<Spanned<SlotValue>>,
     },
-    Delete(Rows<ValueOp>),
+    Delete {
+        rows: Rows<ValueOp>,
+        just_one: Option<Spanned<()>>,
+    },
     Append(Append),
     BulkInsert(BulkInsert<ValueOp, Append>),
     Return(Option<ValueOp>),
@@ -102,6 +106,7 @@ pub enum ValueKind {
     Literal(Literal),
     Compute(Compute<ValueOp>),
     Count(Rows<ValueOp>),
+    ExistsRows(Rows<ValueOp>),
     LoadSlot {
         base: Box<ValueOp>,
         slot: Spanned<Slot>,
@@ -168,11 +173,12 @@ fn edits(statement: &Statement) -> bool {
             .any(|stmt| edits(&stmt.value)),
         Statement::Call(_)
         | Statement::LetTake(_)
+        | Statement::ReturnTake(_)
         | Statement::Append(_)
         | Statement::LetInsert(_)
         | Statement::BulkInsert(_)
         | Statement::Update { .. }
-        | Statement::Delete(_) => true,
+        | Statement::Delete { .. } => true,
         _ => false,
     }
 }

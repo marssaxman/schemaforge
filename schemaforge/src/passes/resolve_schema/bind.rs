@@ -323,19 +323,10 @@ impl Binder<'_, '_> {
                 )?;
                 let fields = self.assignments(table, assignments, scope)?;
                 scope.locals.truncate(outer);
-                let just_one = cardinality
-                    .as_ref()
-                    .map(|selector| {
-                        if selector.value == ast::Cardinality::JustOne {
-                            Ok(with_span(selector, ()))
-                        } else {
-                            Err(unsupported(
-                                "this update selector",
-                                &selector.span,
-                            ))
-                        }
-                    })
-                    .transpose()?;
+                let just_one = edit_selector(
+                    cardinality.as_ref(),
+                    ast::Cardinality::JustOne,
+                )?;
                 Statement::Update {
                     rows,
                     just_one,
@@ -343,7 +334,7 @@ impl Binder<'_, '_> {
                 }
             }
             ast::StmtKind::Delete {
-                cardinality: None,
+                cardinality,
                 target,
                 selection,
             } => {
@@ -357,7 +348,11 @@ impl Binder<'_, '_> {
                     false,
                 )?;
                 scope.locals.truncate(outer);
-                Statement::Delete(rows)
+                let just_one = edit_selector(
+                    cardinality.as_ref(),
+                    ast::Cardinality::JustOne,
+                )?;
+                Statement::Delete { rows, just_one }
             }
             ast::StmtKind::Insert(insert) => {
                 Statement::Insert(self.insert(insert, scope)?)
@@ -406,7 +401,6 @@ impl Binder<'_, '_> {
                     .map(|value| self.expression(value, scope))
                     .transpose()?,
             ),
-            _ => return Err(unsupported("this statement", &stmt.span)),
         };
         Ok(with_span(stmt, value))
     }
@@ -733,10 +727,12 @@ impl Binder<'_, '_> {
                 }
             }
             ast::TerminalKind::Count => ExprKind::Count(rows),
-            ast::TerminalKind::Take {
-                cardinality: None,
-                name,
-            } => {
+            ast::TerminalKind::Exists => ExprKind::ExistsRows(rows),
+            ast::TerminalKind::Take { cardinality, name } => {
+                let maybe_one = edit_selector(
+                    cardinality.as_ref(),
+                    ast::Cardinality::MaybeOne,
+                )?;
                 if from
                     .binding
                     .as_ref()
@@ -754,7 +750,11 @@ impl Binder<'_, '_> {
                     .flat_map(|order| &order.value)
                     .map(|key| self.order_key(key, scope))
                     .collect::<Result<_, _>>()?;
-                ExprKind::Take(Take { rows, order })
+                ExprKind::Take(Take {
+                    rows,
+                    maybe_one,
+                    order,
+                })
             }
             _ => {
                 return Err(unsupported(
@@ -1005,6 +1005,21 @@ fn unique_field<'a>(
 
 fn field_id(index: usize) -> FieldId {
     FieldId(u32::try_from(index).expect("field index fits u32"))
+}
+
+fn edit_selector(
+    selector: Option<&Spanned<ast::Cardinality>>,
+    supported: ast::Cardinality,
+) -> Result<Option<Spanned<()>>, Diagnostic> {
+    selector
+        .map(|selector| {
+            if selector.value == supported {
+                Ok(with_span(selector, ()))
+            } else {
+                Err(unsupported("this edit selector", &selector.span))
+            }
+        })
+        .transpose()
 }
 
 fn fold_binary_literals(

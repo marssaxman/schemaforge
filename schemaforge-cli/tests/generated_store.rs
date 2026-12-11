@@ -28,6 +28,16 @@ fn vfs_coalesces_changes_and_rolls_back_replacement_and_take() {
     build_and_run_host("vfs", "virtual_files", "schemaforge");
 }
 
+#[test]
+fn leveldb_pins_keep_replaced_entries_alive() {
+    build_and_run_host("leveldb", "cache", "schemaforge");
+}
+
+#[test]
+fn identity_removal_checks_and_rolls_back_incoming_references() {
+    build_and_run_host("reference_edits", "reference_edits", "schemaforge");
+}
+
 fn build_and_run_host(scenario: &str, schema: &str, input_extension: &str) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/end-to-end")

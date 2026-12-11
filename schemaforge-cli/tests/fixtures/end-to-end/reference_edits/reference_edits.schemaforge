@@ -1,0 +1,51 @@
+dialect 1;
+schema reference_edits;
+
+table Entry {
+  identity id,
+  label: text,
+}
+
+table Required { entry: ref<Entry> }
+table Optional { entry: optional<ref<Entry>> }
+
+proc add(label: text) -> ref<Entry> {
+  let id = insert Entry { label = label };
+  return id;
+}
+
+proc attach(id: ref<Entry>) {
+  insert Required { entry = id };
+}
+
+proc remember(id: ref<Entry>) {
+  insert Optional { entry = some(id) };
+}
+
+proc detach(id: ref<Entry>) {
+  delete just_one link in Required where link.entry == id;
+}
+
+proc discard(id: ref<Entry>) {
+  delete just_one row in Entry where row.id == id;
+}
+
+proc reclaim(id: ref<Entry>, confirm: bool) -> optional<Entry> {
+  let removed = from row in Entry where row.id == id take maybe_one row;
+  assert confirm;
+  return removed;
+}
+
+proc reclaim_any() -> optional<Entry> {
+  return from row in Entry take maybe_one row;
+}
+
+query lookup(id: ref<Entry>) -> optional<text> {
+  from row in Entry where row.id == id select maybe_one row.label
+}
+
+query navigate(id: ref<Entry>) -> text { id.label }
+
+query remembered() -> optional<optional<ref<Entry>>> {
+  from link in Optional select maybe_one link.entry
+}

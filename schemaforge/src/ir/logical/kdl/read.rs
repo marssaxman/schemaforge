@@ -4,8 +4,9 @@ use crate::ir::ast::Spanned;
 use crate::ir::kdl::{wrapper, Node};
 use crate::ir::schema::kdl::read::{
     binding, field, id, integer_literal, name, parameters, plain_type,
-    read_call, read_compute, read_filter, read_if, read_let, read_rows,
-    read_selector, read_table, read_take, reference, result_type, table,
+    read_call, read_compute, read_filter, read_if, read_just_one, read_let,
+    read_rows, read_selector, read_table, read_take, reference, result_type,
+    table,
 };
 use crate::ir::schema::kdl::read::{
     read_bulk, read_expression_body, read_first,
@@ -81,12 +82,13 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         "call" => Statement::Call(read_call(&mut node, value)?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, value)?,
-            just_one: node.optional("just-one", |raw| {
-                Node::named(raw, "just-one")?.finish(())
-            })?,
+            just_one: node.optional("just-one", read_just_one)?,
             fields: node.children(field_value)?,
         },
-        "delete" => Statement::Delete(read_rows(&mut node, value)?),
+        "delete" => Statement::Delete {
+            rows: read_rows(&mut node, value)?,
+            just_one: node.optional("just-one", read_just_one)?,
+        },
         "return" => {
             let result = if node.has_children() {
                 Some(node.child(value)?)
@@ -144,6 +146,7 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
         "select-first" => ValueKind::First(Box::new(node.child(stream)?)),
         "insert" => ValueKind::Insert(insert(&mut node)?),
         "take" => ValueKind::Take(read_take(&mut node, value)?),
+        "exists-rows" => ValueKind::ExistsRows(read_rows(&mut node, value)?),
         "count" => ValueKind::Count(read_rows(&mut node, value)?),
         _ => ValueKind::Compute(read_compute(&mut node, value)?),
     };

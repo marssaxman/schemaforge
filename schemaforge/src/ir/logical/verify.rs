@@ -174,7 +174,7 @@ impl Verifier<'_> {
                     )?;
                     scope.leave_row(rows.source.value.binding.as_ref());
                 }
-                Statement::Delete(rows) => {
+                Statement::Delete { rows, .. } => {
                     self.enter_rows(&rows.source, scope)?;
                     self.filter(&rows.filter, scope)?;
                     scope.leave_row(rows.source.value.binding.as_ref());
@@ -366,16 +366,22 @@ impl Verifier<'_> {
                     self.catalog.ordering_type(&value.value.ty, &value.span)?;
                 }
                 scope.leave_row(source.value.binding.as_ref());
-                let expected =
-                    Type::Seq(Box::new(Type::Row(source.value.table.value)));
-                self.catalog.expect_type(&expected, ty, &value.span)
+                self.catalog
+                    .expect_type(&take.result_type(), ty, &value.span)
             }
-            ValueKind::Count(rows) => {
+            ValueKind::Count(rows) | ValueKind::ExistsRows(rows) => {
                 self.enter_rows(&rows.source, scope)?;
                 self.filter(&rows.filter, scope)?;
                 scope.leave_row(rows.source.value.binding.as_ref());
                 self.catalog.expect_type(
-                    &Type::Scalar(Scalar::U64),
+                    &Type::Scalar(
+                        if matches!(&value.value.kind, ValueKind::ExistsRows(_))
+                        {
+                            Scalar::Bool
+                        } else {
+                            Scalar::U64
+                        },
+                    ),
                     ty,
                     &value.span,
                 )

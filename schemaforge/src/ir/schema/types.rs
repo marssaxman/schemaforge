@@ -188,7 +188,19 @@ pub struct Call<V> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Take<V> {
     pub rows: Rows<V>,
+    pub maybe_one: Option<Spanned<()>>,
     pub order: Vec<Spanned<OrderKey<V>>>,
+}
+
+impl<V> Take<V> {
+    pub(crate) fn result_type(&self) -> Type {
+        let row = Box::new(Type::Row(self.rows.source.value.table.value));
+        if self.maybe_one.is_some() {
+            Type::Optional(row)
+        } else {
+            Type::Seq(row)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -311,7 +323,10 @@ pub enum Statement<T: ExpressionType = Type> {
         just_one: Option<Spanned<()>>,
         fields: Vec<Spanned<Assignment<T>>>,
     },
-    Delete(Rows<Expr<T>>),
+    Delete {
+        rows: Rows<Expr<T>>,
+        just_one: Option<Spanned<()>>,
+    },
     Return(Option<Expr<T>>),
 }
 
@@ -346,6 +361,7 @@ pub enum ExprKind<T: ExpressionType = Type> {
         terminal_span: Option<Range<usize>>,
     },
     Count(Rows<Expr<T>>),
+    ExistsRows(Rows<Expr<T>>),
     Take(Take<Expr<T>>),
     Insert(Insert<T>),
 }

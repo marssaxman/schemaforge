@@ -53,7 +53,7 @@ fn block(body: &Block<Statement>) -> Result<(), Diagnostic> {
                 }
                 fields(assignments, Context::ReadOnly)?;
             }
-            Statement::Delete(rows) => {
+            Statement::Delete { rows, .. } => {
                 if let Some(filter) = &rows.filter {
                     expression(filter, Context::ReadOnly)?;
                 }
@@ -104,7 +104,7 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
             }
             Ok(())
         }
-        ExprKind::Count(rows) => {
+        ExprKind::Count(rows) | ExprKind::ExistsRows(rows) => {
             if let Some(filter) = &rows.filter {
                 expression(filter, Context::ReadOnly)?;
             }

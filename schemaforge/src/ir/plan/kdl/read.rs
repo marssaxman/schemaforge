@@ -4,13 +4,14 @@ use crate::ir::ast::Spanned;
 use crate::ir::kdl::{group, wrapper, Node};
 use crate::ir::schema::kdl::read::{
     binding, field, id, integer_literal, name, parameters, plain_type,
-    read_call, read_compute, read_filter, read_if, read_let, read_rows,
-    read_selector, read_take, read_unique, reference, result_type, table,
+    read_call, read_compute, read_filter, read_if, read_just_one, read_let,
+    read_rows, read_selector, read_take, read_unique, reference, result_type,
+    table,
 };
 use crate::ir::schema::kdl::read::{
     read_bulk, read_expression_body, read_first,
 };
-use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
+use crate::ir::schema::{DeclId, FieldId, Literal, LocalId, Take};
 use crate::Error;
 
 use super::super::types::*;
@@ -84,11 +85,8 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
             Statement::BulkInsert(read_bulk(&mut node, value, append)?)
         }
         "let" => Statement::Let(read_let(&mut node, value)?),
-        "let-take" => Statement::LetTake(read_let(&mut node, |raw| {
-            let mut take = Node::named(raw, "take")?;
-            let input = read_take(&mut take, value)?;
-            take.finish(input)
-        })?),
+        "let-take" => Statement::LetTake(read_let(&mut node, take)?),
+        "return-take" => Statement::ReturnTake(node.child(take)?),
         "let-insert" => Statement::LetInsert(read_let(&mut node, |raw| {
             let mut node = Node::named(raw, "append")?;
             let value = append(&mut node)?;
@@ -99,12 +97,13 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         "call" => Statement::Call(read_call(&mut node, value)?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, value)?,
-            just_one: node.optional("just-one", |raw| {
-                Node::named(raw, "just-one")?.finish(())
-            })?,
+            just_one: node.optional("just-one", read_just_one)?,
             inputs: node.children(slot_value)?,
         },
-        "delete" => Statement::Delete(read_rows(&mut node, value)?),
+        "delete" => Statement::Delete {
+            rows: read_rows(&mut node, value)?,
+            just_one: node.optional("just-one", read_just_one)?,
+        },
         "return" => {
             let result = if node.has_children() {
                 Some(node.child(value)?)
@@ -116,6 +115,12 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         _ => return Err(node.error("unknown plan statement")),
     };
     node.finish(stmt)
+}
+
+fn take(raw: &KdlNode) -> Result<Spanned<Take<ValueOp>>, Error> {
+    let mut node = Node::named(raw, "take")?;
+    let take = read_take(&mut node, value)?;
+    node.finish(take)
 }
 
 fn append(node: &mut Node) -> Result<Append, Error> {
@@ -173,6 +178,7 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
             source: node.child(scan_source)?,
             projection: Box::new(node.child(projection)?),
         },
+        "exists-rows" => ValueKind::ExistsRows(read_rows(&mut node, value)?),
         "count" => ValueKind::Count(read_rows(&mut node, value)?),
         _ => ValueKind::Compute(read_compute(&mut node, value)?),
     };

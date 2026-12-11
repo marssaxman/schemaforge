@@ -49,7 +49,10 @@ pub enum Statement {
         just_one: Option<Spanned<()>>,
         fields: Vec<Spanned<FieldValue>>,
     },
-    Delete(Rows<ValueOp>),
+    Delete {
+        rows: Rows<ValueOp>,
+        just_one: Option<Spanned<()>>,
+    },
     Insert(Insert),
     BulkInsert(BulkInsert<ValueOp, Insert>),
     Return(Option<ValueOp>),
@@ -74,6 +77,7 @@ pub enum ValueKind {
     Literal(Literal),
     Compute(Compute<ValueOp>),
     Count(Rows<ValueOp>),
+    ExistsRows(Rows<ValueOp>),
     Take(Take<ValueOp>),
     MaybeOne {
         input: Box<Spanned<Stream>>,

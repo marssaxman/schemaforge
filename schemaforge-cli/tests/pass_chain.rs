@@ -65,6 +65,11 @@ fn vfs_round_trips_through_the_public_passes() {
         .contains("editing proc requires a transaction"));
 }
 
+#[test]
+fn leveldb_round_trips_through_the_public_passes() {
+    round_trip(&fixture("leveldb").join("cache.schemaforge"));
+}
+
 fn round_trip(path: &Path) -> plan::PlanIr {
     let ast =
         parse_ast_for_path(path, read(path)).expect("parse fixture source");

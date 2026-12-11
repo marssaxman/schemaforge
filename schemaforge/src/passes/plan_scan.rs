@@ -139,31 +139,7 @@ impl Planner {
                             id: binding.id,
                             name: binding.name.clone(),
                             annotation: binding.annotation.clone(),
-                            value: at(
-                                &binding.value,
-                                Take {
-                                    rows: self.rows(&take.rows)?,
-                                    order: take
-                                        .order
-                                        .iter()
-                                        .map(|key| {
-                                            Ok(at(
-                                                key,
-                                                OrderKey {
-                                                    value: Box::new(
-                                                        self.value(
-                                                            &key.value.value,
-                                                        )?,
-                                                    ),
-                                                    descending: key
-                                                        .value
-                                                        .descending,
-                                                },
-                                            ))
-                                        })
-                                        .collect::<Result<_, Diagnostic>>()?,
-                                },
-                            ),
+                            value: at(&binding.value, self.take(take)?),
                         })
                     }
                     _ => plan::Statement::Let(Let {
@@ -203,8 +179,11 @@ impl Planner {
                 just_one: just_one.clone(),
                 inputs: self.writes(rows.source.value.table.value, fields)?,
             },
-            logical::Statement::Delete(rows) => {
-                plan::Statement::Delete(self.rows(rows)?)
+            logical::Statement::Delete { rows, just_one } => {
+                plan::Statement::Delete {
+                    rows: self.rows(rows)?,
+                    just_one: just_one.clone(),
+                }
             }
             logical::Statement::Insert(insert) => {
                 plan::Statement::Append(self.append(insert)?)
@@ -216,11 +195,40 @@ impl Planner {
                     insert: self.append(&bulk.insert)?,
                 })
             }
-            logical::Statement::Return(value) => plan::Statement::Return(
-                value.as_ref().map(|value| self.value(value)).transpose()?,
-            ),
+            logical::Statement::Return(Some(value)) => {
+                match &value.value.kind {
+                    logical::ValueKind::Take(take) => {
+                        plan::Statement::ReturnTake(at(value, self.take(take)?))
+                    }
+                    _ => plan::Statement::Return(Some(self.value(value)?)),
+                }
+            }
+            logical::Statement::Return(None) => plan::Statement::Return(None),
         };
         Ok(at(input, stmt))
+    }
+
+    fn take(
+        &self,
+        take: &Take<logical::ValueOp>,
+    ) -> Result<Take<plan::ValueOp>, Diagnostic> {
+        Ok(Take {
+            rows: self.rows(&take.rows)?,
+            maybe_one: take.maybe_one.clone(),
+            order: take
+                .order
+                .iter()
+                .map(|key| {
+                    Ok(at(
+                        key,
+                        OrderKey {
+                            value: Box::new(self.value(&key.value.value)?),
+                            descending: key.value.descending,
+                        },
+                    ))
+                })
+                .collect::<Result<_, Diagnostic>>()?,
+        })
     }
 
     fn append(
@@ -272,10 +280,11 @@ impl Planner {
             logical::ValueKind::Collect(stream) => self.scan(stream, None)?,
             logical::ValueKind::MaybeOne { input, selector } => self.scan(input, Some(selector.clone()))?,
             logical::ValueKind::First(stream) => self.scan(stream, None)?,
+            logical::ValueKind::ExistsRows(rows) => plan::ValueKind::ExistsRows(self.rows(rows)?),
             logical::ValueKind::Count(rows) => plan::ValueKind::Count(self.rows(rows)?),
             logical::ValueKind::Compute(compute) => plan::ValueKind::Compute(compute.try_map(|value| self.value(value))?),
             logical::ValueKind::Take(_) => return Err(Diagnostic::new(
-                "the vector scan planner requires take to initialize a let binding", &input.span,
+                "the vector scan planner requires take as a let initializer or return value", &input.span,
             )),
             logical::ValueKind::Insert(_) => return Err(Diagnostic::new(
                 "the vector scan planner does not support value-producing inserts", &input.span,

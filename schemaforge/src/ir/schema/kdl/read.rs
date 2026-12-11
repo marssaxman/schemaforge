@@ -159,12 +159,13 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         "call" => Statement::Call(read_call(&mut node, expression)?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, expression)?,
-            just_one: node.optional("just-one", |raw| {
-                Node::named(raw, "just-one")?.finish(())
-            })?,
+            just_one: node.optional("just-one", read_just_one)?,
             fields: node.children(assignment)?,
         },
-        "delete" => Statement::Delete(read_rows(&mut node, expression)?),
+        "delete" => Statement::Delete {
+            rows: read_rows(&mut node, expression)?,
+            just_one: node.optional("just-one", read_just_one)?,
+        },
         "insert" => Statement::Insert(insert(&mut node)?),
         "bulk-insert" => {
             Statement::BulkInsert(read_bulk(&mut node, expression, insert)?)
@@ -240,6 +241,9 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
         }
         "insert" => ExprKind::Insert(insert(&mut node)?),
         "take" => ExprKind::Take(read_take(&mut node, expression)?),
+        "exists-rows" => {
+            ExprKind::ExistsRows(read_rows(&mut node, expression)?)
+        }
         "count" => ExprKind::Count(read_rows(&mut node, expression)?),
         _ => ExprKind::Compute(read_compute(&mut node, expression)?),
     };
@@ -353,6 +357,7 @@ pub(in crate::ir) fn read_take<V>(
 ) -> Result<Take<V>, Error> {
     Ok(Take {
         rows: read_rows(node, &read)?,
+        maybe_one: node.optional("maybe-one", read_selector)?,
         order: node.children(|raw| read_order_key(raw, "order-key", &read))?,
     })
 }
@@ -404,6 +409,12 @@ pub(in crate::ir) fn read_rows<V>(
         source: Box::new(node.child(scan)?),
         filter: read_filter(node, read)?,
     })
+}
+
+pub(in crate::ir) fn read_just_one(
+    raw: &KdlNode,
+) -> Result<Spanned<()>, Error> {
+    Node::named(raw, "just-one")?.finish(())
 }
 
 pub(in crate::ir) fn read_selector(

@@ -1,0 +1,111 @@
+// Candidate based on docs/case-studies/leveldb.md. It covers the
+// replacement, pinning, reclamation, and payload reads through a pin.
+dialect 1;
+schema cache;
+
+// Copiable host value; a shared handle can avoid copying the underlying resource.
+opaque Payload;
+
+// Result fields are values; copied payload handles may share the same host resource.
+type InstallResult = { pin: ref<Pin>, retired: optional<Entry> };
+
+table Entry {
+  identity id,
+  payload: Payload,
+}
+
+table Current {
+  key: text,
+  entry: ref<Entry>,
+  unique (key),
+  unique (entry),
+}
+
+table Pin {
+  identity id,
+  entry: ref<Entry>,
+}
+
+query current_entry(key: text) -> optional<ref<Entry>> {
+  from binding in Current
+  where binding.key == key
+  select maybe_one binding.entry
+}
+
+query pinned_entry(pin: ref<Pin>) -> optional<ref<Entry>> {
+  from binding in Pin
+  where binding.id == pin
+  select maybe_one binding.entry
+}
+
+query current_key(id: ref<Entry>) -> optional<text> {
+  from binding in Current
+  where binding.entry == id
+  select maybe_one binding.key
+}
+
+query pins_for(id: ref<Entry>) -> seq<ref<Pin>> {
+  from pin in Pin
+  where pin.entry == id
+  select pin.id
+}
+
+query reclaimable(id: ref<Entry>) -> optional<ref<Entry>> {
+  from entry in Entry
+  where entry.id == id and not (exists current_key(id))
+        and not (from pin in Pin where pin.entry == id exists)
+  select maybe_one entry.id
+}
+
+proc install(key: text, payload: Payload) -> InstallResult {
+  let previous = current_entry(key);
+  let fresh = insert Entry { payload = payload };
+  delete binding in Current where binding.key == key;
+  insert Current { key = key, entry = fresh };
+  let pin = insert Pin { entry = fresh };
+
+  if exists previous {
+    let id = require previous;
+    let retired =
+      from entry in Entry
+      where entry.id == id and (exists reclaimable(id))
+      take maybe_one entry;
+    return InstallResult({ pin = pin, retired = retired });
+  }
+  return InstallResult({ pin = pin, retired = none });
+}
+
+proc acquire(key: text) -> optional<ref<Pin>> {
+  let current = current_entry(key);
+  if not (exists current) {
+    return none;
+  }
+  let pin = insert Pin { entry = require current };
+  return some(pin);
+}
+
+proc erase(key: text) -> optional<Entry> {
+  let current = current_entry(key);
+  if not (exists current) {
+    return none;
+  }
+  let id = require current;
+  delete just_one binding in Current where binding.key == key;
+  return from entry in Entry
+    where entry.id == id and (exists reclaimable(id))
+    take maybe_one entry;
+}
+
+proc release(pin: ref<Pin>) -> optional<Entry> {
+  let id = require pinned_entry(pin);
+  delete just_one binding in Pin where binding.id == pin;
+  return from entry in Entry
+    where entry.id == id and (exists reclaimable(id))
+    take maybe_one entry;
+}
+
+// A released pin yields none. A previously returned payload remains usable.
+query read_payload(pin: ref<Pin>) -> optional<Payload> {
+  let found = pinned_entry(pin);
+  if exists found then some((require found).payload) else none
+}

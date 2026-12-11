@@ -474,10 +474,15 @@ impl<'a> Emitter<'a> {
                 Statement::LetTake(binding) => {
                     self.take(
                         out,
-                        &binding.value.value,
+                        &binding.value,
                         &binding_name(binding.id),
                         parameters,
                     );
+                }
+                Statement::ReturnTake(take) => {
+                    self.take(out, take, "__sf_taken", parameters);
+                    Self::write_return(out, "__sf_taken", nested);
+                    return true;
                 }
                 Statement::Update {
                     rows,
@@ -491,7 +496,13 @@ impl<'a> Emitter<'a> {
                     &stmt.span,
                     parameters,
                 ),
-                Statement::Delete(rows) => self.delete(out, rows, parameters),
+                Statement::Delete { rows, just_one } => self.delete(
+                    out,
+                    rows,
+                    just_one.as_ref(),
+                    &stmt.span,
+                    parameters,
+                ),
                 Statement::Append(append) => {
                     self.append_row(out, append, parameters, &stmt.span, None);
                 }
@@ -530,16 +541,20 @@ impl<'a> Emitter<'a> {
                         || "()".into(),
                         |value| self.value(value, parameters, "        "),
                     );
-                    if nested {
-                        writeln!(out, "        return Ok({result});").unwrap();
-                    } else {
-                        writeln!(out, "        Ok({result})").unwrap();
-                    }
+                    Self::write_return(out, &result, nested);
                     return true;
                 }
             }
         }
         false
+    }
+
+    fn write_return(out: &mut String, result: &str, nested: bool) {
+        if nested {
+            writeln!(out, "        return Ok({result});").unwrap();
+        } else {
+            writeln!(out, "        Ok({result})").unwrap();
+        }
     }
 
     fn branch_body(
@@ -565,6 +580,9 @@ impl<'a> Emitter<'a> {
                     &ident(&parameter.value.name.value),
                     "        ",
                     "Error::WrongStore",
+                    &|_, value| {
+                        Some(format!("({value}).store != self.__sf_store.0"))
+                    },
                 )
             })
             .collect()
@@ -576,15 +594,36 @@ impl<'a> Emitter<'a> {
         span: &Option<std::ops::Range<usize>>,
         indent: &str,
     ) -> String {
-        // The scan plan currently retains identity-bearing rows, so an issued
-        // same-store reference remains live.
-        let name = &self.declarations[&table].name.value;
         self.layout(table).slots.iter().filter(|field| !field.value.identity).map(|field| {
             let field = &field.value;
-            let field_name = &field.name.value;
-            let failure = format!("Error::StoredReference {{ table: {name:?}, field: {field_name:?}, edit: {}, constraint: {} }}", span_literal(span), span_literal(&field.name.span));
-            self.reference_checks(&field.ty.value, &format!("__sf_row.{}", ident(field_name)), indent, &failure)
+            self.reference_checks(
+                &field.ty.value,
+                &format!("__sf_row.{}", ident(&field.name.value)),
+                indent,
+                &self.stored_reference_error(table, field, span),
+                &|target, value| {
+                    let storage = table_name(target);
+                    let identity = self.identity_field(target).expect("verified reference target");
+                    let identity = ident(&identity.name.value);
+                    Some(format!("!self.{storage}.iter().any(|row| row.{identity}.eq(&({value})))"))
+                },
+            )
         }).collect()
+    }
+
+    fn stored_reference_error(
+        &self,
+        table: DeclId,
+        field: &Field,
+        span: &Option<std::ops::Range<usize>>,
+    ) -> String {
+        let name = &self.declarations[&table].name.value;
+        let field_name = &field.name.value;
+        format!(
+            "Error::StoredReference {{ table: {name:?}, field: {field_name:?}, edit: {}, constraint: {} }}",
+            span_literal(span),
+            span_literal(&field.name.span),
+        )
     }
 
     fn reference_checks(
@@ -593,11 +632,14 @@ impl<'a> Emitter<'a> {
         value: &str,
         indent: &str,
         failure: &str,
+        invalid: &impl Fn(DeclId, &str) -> Option<String>,
     ) -> String {
         match ty {
-            Type::Ref(_) => format!("{indent}if ({value}).store != self.__sf_store.0 {{\n{indent}    return Err({failure});\n{indent}}}\n"),
+            Type::Ref(id) => invalid(*id, value).map_or_else(String::new, |condition| {
+                format!("{indent}if {condition} {{\n{indent}    return Err({failure});\n{indent}}}\n")
+            }),
             Type::Optional(element) | Type::Seq(element) => {
-                let checks = self.reference_checks(element, "__sf_arg", &format!("{indent}    "), failure);
+                let checks = self.reference_checks(element, "__sf_arg", &format!("{indent}    "), failure, invalid);
                 if checks.is_empty() {
                     return checks;
                 }
@@ -614,6 +656,7 @@ impl<'a> Emitter<'a> {
                     &format!("({value}).{}", ident(&field.value.name.value)),
                     indent,
                     failure,
+                    invalid,
                 )).collect()
             }
             Type::Scalar(_) | Type::Opaque(_) => String::new(),
@@ -744,10 +787,7 @@ impl<'a> Emitter<'a> {
             parameters,
             "            ",
         );
-        if let Some(selector) = just_one {
-            let span = span_literal(&selector.span);
-            writeln!(out, "            let __sf_matches = __sf_selected.len();\n            if __sf_matches != 1 {{\n                return Err(Error::ExpectedOne {{ matches: __sf_matches, span: {span} }});\n            }}").unwrap();
-        }
+        Self::require_one(out, just_one);
         writeln!(
             out,
             "            let mut __sf_replacement = self.{storage}.clone();"
@@ -796,13 +836,13 @@ impl<'a> Emitter<'a> {
     fn take(
         &self,
         out: &mut String,
-        take: &Take<ValueOp>,
+        input: &Spanned<Take<ValueOp>>,
         result: &str,
         parameters: &[Spanned<Binding>],
     ) {
+        let take = &input.value;
         let source = &take.rows.source.value;
         let table = source.table.value;
-        let storage = table_name(table);
         writeln!(out, "        let {result} = {{").unwrap();
         self.select_indices(
             out,
@@ -864,49 +904,133 @@ impl<'a> Emitter<'a> {
                 "            let __sf_selected = __sf_ordered.into_iter().map(|(_, index)| index);\n",
             ));
         }
-        writeln!(out, "            let mut __sf_out = ::std::vec::Vec::with_capacity(__sf_selected.len());").unwrap();
-        if take.rows.filter.is_some() {
-            writeln!(out, "            let mut __sf_removed = vec![false; self.{storage}.len()];\n            for __sf_index in __sf_selected {{\n                __sf_removed[__sf_index] = true;\n                __sf_out.push(self.{storage}[__sf_index].clone());\n            }}\n            let mut __sf_removed = __sf_removed.into_iter();\n            self.{storage}.retain(|_| !__sf_removed.next().unwrap());").unwrap();
-        } else {
-            writeln!(out, "            __sf_out.extend(__sf_selected.map(|index| self.{storage}[index].clone()));\n            self.{storage}.clear();").unwrap();
+        if let Some(selector) = &take.maybe_one {
+            writeln!(out, "            if __sf_selected.len() > 1 {{\n                return Err(Error::MultipleMatches {{ span: {} }});\n            }}", span_literal(&selector.span)).unwrap();
         }
-        out.push_str("            __sf_out\n        };\n");
+        self.remove_rows(out, table, &input.span, true);
+        let result = if take.maybe_one.is_some() {
+            "__sf_out.pop()"
+        } else {
+            "__sf_out"
+        };
+        writeln!(out, "            {result}\n        }};").unwrap();
     }
 
     fn delete(
         &self,
         out: &mut String,
         rows: &Rows<ValueOp>,
+        just_one: Option<&Spanned<()>>,
+        span: &Option<std::ops::Range<usize>>,
         parameters: &[Spanned<Binding>],
     ) {
         let source = &rows.source.value;
         let table = source.table.value;
-        let storage = table_name(table);
-        let Some(filter) = rows.filter.as_deref() else {
-            writeln!(out, "        self.{storage}.clear();").unwrap();
+        if rows.filter.is_none()
+            && just_one.is_none()
+            && self.identity_field(table).is_none()
+        {
+            writeln!(out, "        self.{}.clear();", table_name(table))
+                .unwrap();
             return;
-        };
+        }
         out.push_str("        {\n");
         self.select_indices(
             out,
             table,
             source.binding.as_ref(),
-            Some(filter),
+            rows.filter.as_deref(),
             parameters,
             "            ",
         );
-        out.push_str(concat!(
-            "            let mut __sf_selected = __sf_selected.into_iter().peekable();\n",
-            "            let mut __sf_index = 0;\n",
-        ));
-        writeln!(out, "            self.{storage}.retain(|_| {{").unwrap();
-        out.push_str(concat!(
-            "                let selected = __sf_selected.next_if_eq(&__sf_index).is_some();\n",
-            "                __sf_index += 1;\n",
-            "                !selected\n",
-            "            });\n",
-            "        }\n",
-        ));
+        Self::require_one(out, just_one);
+        self.remove_rows(out, table, span, false);
+        out.push_str("        }\n");
+    }
+
+    fn require_one(out: &mut String, selector: Option<&Spanned<()>>) {
+        if let Some(selector) = selector {
+            let span = span_literal(&selector.span);
+            writeln!(out, "            let __sf_matches = __sf_selected.len();\n            if __sf_matches != 1 {{\n                return Err(Error::ExpectedOne {{ matches: __sf_matches, span: {span} }});\n            }}").unwrap();
+        }
+    }
+
+    fn remove_rows(
+        &self,
+        out: &mut String,
+        table: DeclId,
+        span: &Option<std::ops::Range<usize>>,
+        returning: bool,
+    ) {
+        let storage = table_name(table);
+        if returning {
+            out.push_str("            let mut __sf_out = ::std::vec::Vec::with_capacity(__sf_selected.len());\n");
+        }
+        writeln!(out, "            let mut __sf_removed = vec![false; self.{storage}.len()];").unwrap();
+        out.push_str("            for __sf_index in __sf_selected {\n                __sf_removed[__sf_index] = true;\n");
+        if returning {
+            writeln!(out, "                __sf_out.push(self.{storage}[__sf_index].clone());").unwrap();
+        }
+        out.push_str("            }\n            let mut __sf_removed = __sf_removed.into_iter();\n");
+
+        // Removal runs on the transaction's candidate. A surviving required
+        // reference can reject the edit after the selected rows are removed.
+        if let Some(identity) = self.identity_field(table) {
+            let checks = self.repair_incoming_references(table, span);
+            if !checks.is_empty() {
+                let identity = ident(&identity.name.value);
+                writeln!(out, "            let mut __sf_removed_ids = ::std::vec::Vec::new();\n            self.{storage}.retain(|row| {{\n                let removed = __sf_removed.next().unwrap();\n                if removed {{ __sf_removed_ids.push(row.{identity}); }}\n                !removed\n            }});\n            if !__sf_removed_ids.is_empty() {{\n{checks}            }}").unwrap();
+                return;
+            }
+        }
+        writeln!(out, "            self.{storage}.retain(|_| !__sf_removed.next().unwrap());").unwrap();
+    }
+
+    fn repair_incoming_references(
+        &self,
+        removed: DeclId,
+        span: &Option<std::ops::Range<usize>>,
+    ) -> String {
+        let mut tables: Vec<_> = self
+            .declarations
+            .values()
+            .filter_map(|decl| {
+                matches!(decl.kind, DeclKind::Table(_)).then_some(decl.id)
+            })
+            .collect();
+        tables.sort_unstable_by_key(|id| id.0);
+        let mut out = String::new();
+        for table in tables {
+            let mut checks = String::new();
+            for field in &self.layout(table).slots {
+                let field = &field.value;
+                if field.identity {
+                    continue;
+                }
+                let value = format!("__sf_row.{}", ident(&field.name.value));
+                if matches!(&field.ty.value, Type::Optional(inner) if **inner == Type::Ref(removed))
+                {
+                    writeln!(checks, "                    if {value}.is_some_and(|id| __sf_removed_ids.contains(&id)) {{ {value} = None; }}").unwrap();
+                } else {
+                    checks.push_str(&self.reference_checks(
+                        &field.ty.value,
+                        &value,
+                        "                    ",
+                        &self.stored_reference_error(table, field, span),
+                        &|target, value| {
+                            (target == removed).then(|| {
+                                format!("__sf_removed_ids.contains(&({value}))")
+                            })
+                        },
+                    ));
+                }
+            }
+            if !checks.is_empty() {
+                let storage = table_name(table);
+                writeln!(out, "                for __sf_row in &mut self.{storage} {{\n{checks}                }}").unwrap();
+            }
+        }
+        out
     }
 
     fn select_indices(
@@ -1175,7 +1299,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            ValueKind::Count(rows) => {
+            ValueKind::Count(rows) | ValueKind::ExistsRows(rows) => {
                 let mut out = String::from("{\n");
                 let inner = format!("{indent}    ");
                 let source = &rows.source.value;
@@ -1187,7 +1311,11 @@ impl<'a> Emitter<'a> {
                     parameters,
                     &inner,
                 );
-                writeln!(out, "{inner}u64::try_from(__sf_selected.len()).map_err(|_| Error::CountOverflow {{ span: {} }})?", span_literal(&op.span)).unwrap();
+                if matches!(op.value.kind, ValueKind::ExistsRows(_)) {
+                    writeln!(out, "{inner}!__sf_selected.is_empty()").unwrap();
+                } else {
+                    writeln!(out, "{inner}u64::try_from(__sf_selected.len()).map_err(|_| Error::CountOverflow {{ span: {} }})?", span_literal(&op.span)).unwrap();
+                }
                 write!(out, "{indent}}}").unwrap();
                 out
             }

@@ -132,12 +132,14 @@ fn statement(value: &Spanned<Statement>) -> KdlNode {
         } => node(
             "update",
             write_rows(rows, expression)
-                .chain(just_one.iter().map(|selector| {
-                    with_span(KdlNode::new("just-one"), selector.span.as_ref())
-                }))
+                .chain(just_one.iter().map(write_just_one))
                 .chain(fields.iter().map(assignment)),
         ),
-        Statement::Delete(rows) => node("delete", write_rows(rows, expression)),
+        Statement::Delete { rows, just_one } => node(
+            "delete",
+            write_rows(rows, expression)
+                .chain(just_one.iter().map(write_just_one)),
+        ),
         Statement::Insert(insert) => node("insert", insert_children(insert)),
         Statement::BulkInsert(bulk) => node(
             "bulk-insert",
@@ -220,6 +222,10 @@ fn expression(value: &Expr) -> KdlNode {
         ExprKind::Take(take) => {
             children.extend(write_take(take, expression));
             KdlNode::new("take")
+        }
+        ExprKind::ExistsRows(rows) => {
+            children.extend(write_rows(rows, expression));
+            KdlNode::new("exists-rows")
         }
         ExprKind::Count(rows) => {
             children.extend(write_rows(rows, expression));
@@ -314,6 +320,10 @@ pub(in crate::ir) fn write_rows<'a, V>(
     once(scan(&rows.source)).chain(write_filter(&rows.filter, write))
 }
 
+pub(in crate::ir) fn write_just_one(selector: &Spanned<()>) -> KdlNode {
+    with_span(KdlNode::new("just-one"), selector.span.as_ref())
+}
+
 pub(in crate::ir) fn write_selector(selector: &Spanned<()>) -> KdlNode {
     with_span(KdlNode::new("maybe-one"), selector.span.as_ref())
 }
@@ -342,6 +352,7 @@ pub(in crate::ir) fn write_take<V>(
     write: impl Fn(&V) -> KdlNode,
 ) -> Vec<KdlNode> {
     write_rows(&take.rows, &write)
+        .chain(take.maybe_one.iter().map(write_selector))
         .chain(
             take.order
                 .iter()
