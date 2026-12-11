@@ -151,6 +151,7 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
             rows: read_rows(&mut node, expression)?,
             fields: node.children(assignment)?,
         },
+        "delete" => Statement::Delete(read_rows(&mut node, expression)?),
         "insert" => Statement::Insert(insert(&mut node)?),
         "return" => {
             let result = if node.has_children() {
@@ -192,13 +193,7 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
             field: node.child(|raw| reference(raw, "member", FieldId))?,
             base: Box::new(node.child(expression)?),
         },
-        "integer" => {
-            let value = node
-                .string()?
-                .parse()
-                .map_err(|_| node.error("invalid unsigned integer literal"))?;
-            ExprKind::Literal(Literal::Integer(value))
-        }
+        "integer" => ExprKind::Literal(integer_literal(&mut node)?),
         "text" => ExprKind::Literal(Literal::Text(node.string()?.to_owned())),
         "bool" => ExprKind::Literal(Literal::Bool(
             node.argument(KdlValue::as_bool, "a boolean")?,
@@ -314,6 +309,14 @@ pub(in crate::ir) fn read_compute<V>(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
         ),
+        "greater" => Compute::Greater(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "subtract" => Compute::Subtract(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
         "or" => Compute::Or(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
@@ -330,4 +333,14 @@ pub(in crate::ir) fn read_compute<V>(
         },
         _ => return Err(node.error("unknown value operation")),
     })
+}
+
+pub(in crate::ir) fn integer_literal(
+    node: &mut Node,
+) -> Result<Literal, Error> {
+    node.string()?
+        .parse()
+        .ok()
+        .and_then(Literal::from_integer)
+        .ok_or_else(|| node.error("invalid integer literal"))
 }

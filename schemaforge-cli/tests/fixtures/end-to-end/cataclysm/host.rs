@@ -1,7 +1,9 @@
 use schemaforge_generated_creature_tracker::{Db, Error, Square};
 
+const SOURCE: &str = include_str!("schema.schemaforge");
+
 #[test]
-fn swap_two_occupied_squares_preserves_roster_positions() {
+fn swap_then_remove_compacts_the_roster() {
     let mut tracker = Db::new();
     let p = Square { x: 3, y: 7, z: 0 };
     let q = Square { x: 4, y: 7, z: 0 };
@@ -15,10 +17,33 @@ fn swap_two_occupied_squares_preserves_roster_positions() {
     tracker
         .swap(a, b)
         .expect("swap two occupied squares in one edit");
-    assert_eq!(tracker.occupant_at(p).unwrap(), Some(b));
-    assert_eq!(tracker.occupant_at(q).unwrap(), Some(a));
+    assert_eq!(tracker.occupant_at(p.clone()).unwrap(), Some(b));
+    assert_eq!(tracker.occupant_at(q.clone()).unwrap(), Some(a));
+    assert_eq!(tracker.square_of(a).unwrap(), Some(q.clone()));
+    assert_eq!(tracker.square_of(b).unwrap(), Some(p.clone()));
     assert_eq!(tracker.position_of(a).unwrap(), Some(0));
     assert_eq!(tracker.position_of(b).unwrap(), Some(1));
+
+    let missing = 103;
+    let error = tracker.swap(a, missing).unwrap_err();
+    let Error::MissingValue {
+        span: Some((start, end)),
+    } = error
+    else {
+        panic!("expected a missing swap participant, got {error:?}");
+    };
+    assert_eq!(&SOURCE[start..end], "require square_of(b)");
+    assert_eq!(tracker.occupant_at(p.clone()).unwrap(), Some(b));
+    assert_eq!(tracker.occupant_at(q.clone()).unwrap(), Some(a));
+
+    tracker.remove(a).expect("remove A after the swap");
+    assert_eq!(tracker.occupant_at(q).unwrap(), None);
+    assert_eq!(tracker.occupant_at(p).unwrap(), Some(b));
+    assert_eq!(tracker.square_of(a).unwrap(), None);
+    assert_eq!(tracker.position_of(a).unwrap(), None);
+    assert_eq!(tracker.position_of(b).unwrap(), Some(0));
+    assert_eq!(tracker.monster_at_position(0).unwrap(), Some(b));
+    assert_eq!(tracker.monster_at_position(1).unwrap(), None);
 }
 
 #[test]
@@ -66,12 +91,11 @@ fn occupied_square_add_rolls_back_the_roster_insert() {
     };
     assert_eq!(table, "Occupant");
     assert_eq!(fields, ["square"]);
-    let source = include_str!("schema.schemaforge");
     assert_eq!(
-        &source[edit_start..edit_end],
+        &SOURCE[edit_start..edit_end],
         "insert Occupant { monster = monster, square = square };"
     );
-    assert_eq!(&source[constraint_start..constraint_end], "unique (square)");
+    assert_eq!(&SOURCE[constraint_start..constraint_end], "unique (square)");
 
     assert_eq!(tracker.position_of(c).unwrap(), None);
     assert_eq!(tracker.monster_at_position(2).unwrap(), None);

@@ -27,6 +27,11 @@ pub fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
                             }
                             fields(assignments, Context::ReadOnly)?;
                         }
+                        Statement::Delete(rows) => {
+                            if let Some(filter) = &rows.filter {
+                                expression(filter, Context::ReadOnly)?;
+                            }
+                        }
                         Statement::Insert(insert) => {
                             fields(&insert.fields, Context::ReadOnly)?
                         }

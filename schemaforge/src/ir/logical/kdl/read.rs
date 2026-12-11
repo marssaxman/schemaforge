@@ -3,9 +3,9 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use crate::ir::ast::Spanned;
 use crate::ir::kdl::{wrapper, Node};
 use crate::ir::schema::kdl::read::{
-    binding, field, id, name, parameters, plain_type, read_compute,
-    read_filter, read_let, read_rows, read_selector, read_table, reference,
-    result_type, table,
+    binding, field, id, integer_literal, name, parameters, plain_type,
+    read_compute, read_filter, read_let, read_rows, read_selector, read_table,
+    reference, result_type, table,
 };
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
 use crate::Error;
@@ -68,6 +68,7 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
             rows: read_rows(&mut node, value)?,
             fields: node.children(field_value)?,
         },
+        "delete" => Statement::Delete(read_rows(&mut node, value)?),
         "return" => {
             let result = if node.has_children() {
                 Some(node.child(value)?)
@@ -104,13 +105,7 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
             field: node.child(|raw| reference(raw, "member", FieldId))?,
             base: Box::new(node.child(value)?),
         },
-        "integer" => {
-            let value = node
-                .string()?
-                .parse()
-                .map_err(|_| node.error("invalid unsigned integer literal"))?;
-            ValueKind::Literal(Literal::Integer(value))
-        }
+        "integer" => ValueKind::Literal(integer_literal(&mut node)?),
         "text" => ValueKind::Literal(Literal::Text(node.string()?.to_owned())),
         "bool" => ValueKind::Literal(Literal::Bool(
             node.argument(KdlValue::as_bool, "a boolean")?,

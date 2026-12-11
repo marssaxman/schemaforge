@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, DeclId, Diagnostic, Field, Literal, LocalId, Scalar, Scan, Type,
+    Binding, DeclId, Diagnostic, Field, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
@@ -142,6 +142,11 @@ impl Verifier<'_> {
                             self.enter_rows(&rows.source, &mut scope)?;
                             self.filter(&rows.filter, &mut scope)?;
                             self.writes(table, inputs, &mut scope, false)?;
+                            scope.leave_row(rows.source.value.binding.as_ref());
+                        }
+                        Statement::Delete(rows) => {
+                            self.enter_rows(&rows.source, &mut scope)?;
+                            self.filter(&rows.filter, &mut scope)?;
                             scope.leave_row(rows.source.value.binding.as_ref());
                         }
                         Statement::Append(append) => {
@@ -323,15 +328,7 @@ impl Verifier<'_> {
                     .map_err(|err| err.with_related(&bound.ty.span))
             }
             ValueKind::Literal(literal) => {
-                let valid = match (literal, ty) {
-                    (Literal::Integer(value), Type::Scalar(scalar)) => scalar
-                        .max_unsigned_literal()
-                        .is_some_and(|max| *value <= max),
-                    (Literal::Bool(_), Type::Scalar(Scalar::Bool))
-                    | (Literal::Text(_), Type::Scalar(Scalar::Text)) => true,
-                    _ => false,
-                };
-                if !valid {
+                if !literal.fits_type(ty) {
                     return Err(Diagnostic::new(
                         "literal does not fit its type",
                         &op.span,

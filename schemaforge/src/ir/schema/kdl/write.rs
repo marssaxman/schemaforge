@@ -120,6 +120,7 @@ fn statement(value: &Spanned<Statement>) -> KdlNode {
             "update",
             write_rows(rows, expression).chain(fields.iter().map(assignment)),
         ),
+        Statement::Delete(rows) => node("delete", write_rows(rows, expression)),
         Statement::Insert(insert) => node("insert", insert_children(insert)),
         Statement::Return(result) => {
             node("return", result.iter().map(expression))
@@ -162,11 +163,7 @@ fn expression(value: &Expr) -> KdlNode {
             children.push(expression(base));
             KdlNode::new("field")
         }
-        ExprKind::Literal(literal) => match literal {
-            Literal::Integer(number) => atom("integer", number.to_string()),
-            Literal::Text(text) => atom("text", text.as_str()),
-            Literal::Bool(value) => atom("bool", *value),
-        },
+        ExprKind::Literal(literal) => write_literal(literal),
         ExprKind::Construct { record, fields } => {
             children.push(with_span(
                 id("record", record.value.0),
@@ -284,6 +281,8 @@ pub(in crate::ir) fn compute_parts<V>(
 ) -> (&'static str, Vec<KdlNode>) {
     let tag = match compute {
         Compute::Equal(..) => "equal",
+        Compute::Greater(..) => "greater",
+        Compute::Subtract(..) => "subtract",
         Compute::Or(..) => "or",
         Compute::If(..) => "if",
         Compute::Require(..) => "require",
@@ -296,4 +295,15 @@ pub(in crate::ir) fn compute_parts<V>(
     }
     children.extend(compute.inputs().into_iter().map(write));
     (tag, children)
+}
+
+pub(in crate::ir) fn write_literal(literal: &Literal) -> KdlNode {
+    match literal {
+        Literal::Integer(number) => atom("integer", number.to_string()),
+        Literal::NegativeInteger(magnitude) => {
+            atom("integer", format!("-{magnitude}"))
+        }
+        Literal::Text(text) => atom("text", text.as_str()),
+        Literal::Bool(value) => atom("bool", *value),
+    }
 }

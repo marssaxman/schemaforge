@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::ir::ast::{self, Name, Spanned};
 use crate::ir::schema::*;
@@ -303,6 +304,22 @@ impl Binder<'_, '_> {
                 scope.locals.truncate(outer);
                 Statement::Update { rows, fields }
             }
+            ast::StmtKind::Delete {
+                cardinality: None,
+                target,
+                selection,
+            } => {
+                let outer = scope.locals.len();
+                let rows = self.rows(
+                    target,
+                    &target.value.table,
+                    target.value.binding.as_ref(),
+                    selection,
+                    scope,
+                )?;
+                scope.locals.truncate(outer);
+                Statement::Delete(rows)
+            }
             ast::StmtKind::Insert(insert) => {
                 Statement::Insert(self.insert(insert, scope)?)
             }
@@ -384,10 +401,29 @@ impl Binder<'_, '_> {
                 left,
                 right,
             } => {
-                let left = Box::new(self.expression(left, scope)?);
-                let right = Box::new(self.expression(right, scope)?);
+                let left = self.expression(left, scope)?;
+                let right = self.expression(right, scope)?;
+                if let (ExprKind::Literal(a), ExprKind::Literal(b)) =
+                    (&left.value.kind, &right.value.kind)
+                {
+                    if let Some(literal) =
+                        fold_binary_literals(operator.value, a, b, &expr.span)?
+                    {
+                        return Ok(with_span(
+                            expr,
+                            Expression {
+                                ty: (),
+                                kind: ExprKind::Literal(literal),
+                            },
+                        ));
+                    }
+                }
+                let left = Box::new(left);
+                let right = Box::new(right);
                 ExprKind::Compute(match operator.value {
                     ast::BinaryOp::Eq => Compute::Equal(left, right),
+                    ast::BinaryOp::Gt => Compute::Greater(left, right),
+                    ast::BinaryOp::Subtract => Compute::Subtract(left, right),
                     ast::BinaryOp::Or => Compute::Or(left, right),
                     _ => {
                         return Err(unsupported(
@@ -744,6 +780,34 @@ fn unique_field<'a>(
 
 fn field_id(index: usize) -> FieldId {
     FieldId(u32::try_from(index).expect("field index fits u32"))
+}
+
+fn fold_binary_literals(
+    operator: ast::BinaryOp,
+    left: &Literal,
+    right: &Literal,
+    span: &Option<Range<usize>>,
+) -> Result<Option<Literal>, Diagnostic> {
+    if let (ast::BinaryOp::Gt, Literal::Text(a), Literal::Text(b)) =
+        (operator, left, right)
+    {
+        return Ok(Some(Literal::Bool(a > b)));
+    }
+    let Some((a, b)) = left.integer_value().zip(right.integer_value()) else {
+        return Ok(None);
+    };
+    match operator {
+        ast::BinaryOp::Gt => Ok(Some(Literal::Bool(a > b))),
+        ast::BinaryOp::Subtract => {
+            Literal::from_integer(a - b).map(Some).ok_or_else(|| {
+                Diagnostic::new(
+                    "integer literal subtraction exceeds u64 magnitude",
+                    span,
+                )
+            })
+        }
+        _ => Ok(None),
+    }
 }
 
 fn with_span<T, U>(original: &Spanned<T>, value: U) -> Spanned<U> {

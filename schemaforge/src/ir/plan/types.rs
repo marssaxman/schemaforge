@@ -54,6 +54,7 @@ pub enum Statement {
         rows: Rows<ValueOp>,
         inputs: Vec<Spanned<SlotValue>>,
     },
+    Delete(Rows<ValueOp>),
     Append(Append),
     Return(Option<ValueOp>),
 }
@@ -133,6 +134,11 @@ pub(crate) fn requires_transaction(
         }
     }
     statements.iter().any(|stmt| {
-        matches!(stmt.value, Statement::Append(_) | Statement::Update { .. })
+        matches!(
+            stmt.value,
+            Statement::Append(_)
+                | Statement::Update { .. }
+                | Statement::Delete(_)
+        )
     })
 }

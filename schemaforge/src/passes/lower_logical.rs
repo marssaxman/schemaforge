@@ -64,6 +64,9 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
             rows: lower_rows(rows),
             fields: fields.iter().map(field_value).collect(),
         },
+        schema::Statement::Delete(rows) => {
+            ir::Statement::Delete(lower_rows(rows))
+        }
         schema::Statement::Insert(input) => {
             ir::Statement::Insert(insert(input))
         }

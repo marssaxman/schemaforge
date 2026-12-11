@@ -150,6 +150,48 @@ fn plan_verifier_checks_append_destinations() {
 }
 
 #[test]
+fn delete_followed_by_fallible_arithmetic_requires_a_transaction() {
+    let source = r#"dialect 1;
+schema test;
+table Entry { value: u64 }
+proc remove_and_decrement(value: u64) -> u64 {
+  delete entry in Entry where entry.value == value;
+  return value - 1;
+}
+"#;
+    let mut ir = from_source(source);
+    let plan::DeclKind::Proc { transactional, .. } =
+        &mut ir.declarations[1].value.kind
+    else {
+        panic!("expected a proc");
+    };
+    assert!(*transactional);
+    *transactional = false;
+    assert_eq!(
+        verify_error(&plan::print_kdl(&ir)).message,
+        "editing proc requires a transaction"
+    );
+}
+
+#[test]
+fn subtraction_folds_before_adapting_to_the_result_type() {
+    let source = r#"dialect 1;
+schema test;
+query signed_min() -> i8 { 0 - 128 }
+"#;
+    let ir = from_source(source);
+    let plan::DeclKind::Query { body, .. } = &ir.declarations[0].value.kind
+    else {
+        panic!("expected a query");
+    };
+    assert_eq!(
+        body.value.kind,
+        plan::ValueKind::Literal(schema::Literal::NegativeInteger(128))
+    );
+    assert_eq!(plan::parse_kdl(&plan::print_kdl(&ir)).unwrap(), ir);
+}
+
+#[test]
 fn plan_verifier_checks_slot_loads_and_the_query_result() {
     let bad_slot = PLAN.replace(
         "                            slot 1",

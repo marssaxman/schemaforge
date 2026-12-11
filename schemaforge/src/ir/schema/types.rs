@@ -1,5 +1,5 @@
 use std::fmt;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use crate::ir::ast::{Name, Spanned};
 
@@ -53,16 +53,16 @@ scalars! {
 }
 
 impl Scalar {
-    pub(crate) fn max_unsigned_literal(self) -> Option<u64> {
+    pub(crate) fn integer_range(self) -> Option<RangeInclusive<i128>> {
         Some(match self {
-            Self::I8 => i8::MAX as u64,
-            Self::I16 => i16::MAX as u64,
-            Self::I32 => i32::MAX as u64,
-            Self::I64 => i64::MAX as u64,
-            Self::U8 => u8::MAX.into(),
-            Self::U16 => u16::MAX.into(),
-            Self::U32 => u32::MAX.into(),
-            Self::U64 => u64::MAX,
+            Self::I8 => i8::MIN.into()..=i8::MAX.into(),
+            Self::I16 => i16::MIN.into()..=i16::MAX.into(),
+            Self::I32 => i32::MIN.into()..=i32::MAX.into(),
+            Self::I64 => i64::MIN.into()..=i64::MAX.into(),
+            Self::U8 => 0..=u8::MAX.into(),
+            Self::U16 => 0..=u16::MAX.into(),
+            Self::U32 => 0..=u32::MAX.into(),
+            Self::U64 => 0..=u64::MAX.into(),
             Self::Text | Self::Bool => return None,
         })
     }
@@ -145,6 +145,8 @@ pub struct Rows<V> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Compute<V> {
     Equal(Box<V>, Box<V>),
+    Greater(Box<V>, Box<V>),
+    Subtract(Box<V>, Box<V>),
     Or(Box<V>, Box<V>),
     If(Box<V>, Box<V>, Box<V>),
     Require(Box<V>),
@@ -162,6 +164,12 @@ impl<V> Compute<V> {
         Ok(match self {
             Self::Equal(a, b) => {
                 Compute::Equal(Box::new(map(a)?), Box::new(map(b)?))
+            }
+            Self::Greater(a, b) => {
+                Compute::Greater(Box::new(map(a)?), Box::new(map(b)?))
+            }
+            Self::Subtract(a, b) => {
+                Compute::Subtract(Box::new(map(a)?), Box::new(map(b)?))
             }
             Self::Or(a, b) => Compute::Or(Box::new(map(a)?), Box::new(map(b)?)),
             Self::If(a, b, c) => Compute::If(
@@ -182,7 +190,10 @@ impl<V> Compute<V> {
 
     pub(crate) fn inputs(&self) -> Vec<&V> {
         match self {
-            Self::Equal(a, b) | Self::Or(a, b) => vec![a, b],
+            Self::Equal(a, b)
+            | Self::Greater(a, b)
+            | Self::Subtract(a, b)
+            | Self::Or(a, b) => vec![a, b],
             Self::If(a, b, c) => vec![a, b, c],
             Self::Require(value) => vec![value],
             Self::QueryCall { arguments, .. } => arguments.iter().collect(),
@@ -198,6 +209,7 @@ pub enum Statement<T = Type> {
         rows: Rows<Expr<T>>,
         fields: Vec<Spanned<Assignment<T>>>,
     },
+    Delete(Rows<Expr<T>>),
     Return(Option<Expr<T>>),
 }
 
@@ -236,8 +248,40 @@ pub enum ExprKind<T = Type> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Literal {
     Integer(u64),
+    NegativeInteger(u64),
     Text(String),
     Bool(bool),
+}
+
+impl Literal {
+    pub(crate) fn from_integer(value: i128) -> Option<Self> {
+        let magnitude = u64::try_from(value.unsigned_abs()).ok()?;
+        Some(if value < 0 {
+            Self::NegativeInteger(magnitude)
+        } else {
+            Self::Integer(magnitude)
+        })
+    }
+
+    pub(crate) fn integer_value(&self) -> Option<i128> {
+        match self {
+            Self::Integer(magnitude) => Some(i128::from(*magnitude)),
+            Self::NegativeInteger(magnitude) => Some(-i128::from(*magnitude)),
+            Self::Text(_) | Self::Bool(_) => None,
+        }
+    }
+
+    pub(crate) fn fits_type(&self, ty: &Type) -> bool {
+        match (self, ty) {
+            (Self::Bool(_), Type::Scalar(Scalar::Bool))
+            | (Self::Text(_), Type::Scalar(Scalar::Text)) => true,
+            (_, Type::Scalar(scalar)) => self
+                .integer_value()
+                .zip(scalar.integer_range())
+                .is_some_and(|(value, range)| range.contains(&value)),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -210,6 +210,7 @@ impl Emitter<'_> {
                 Statement::Update { rows, inputs } => {
                     self.update(out, rows, inputs, &stmt.span, parameters)
                 }
+                Statement::Delete(rows) => self.delete(out, rows, parameters),
                 Statement::Append(append) => {
                     let table = append.table.value;
                     let row = self.construct(
@@ -343,6 +344,42 @@ impl Emitter<'_> {
         .unwrap();
     }
 
+    fn delete(
+        &self,
+        out: &mut String,
+        rows: &Rows<ValueOp>,
+        parameters: &[Spanned<Binding>],
+    ) {
+        let source = &rows.source.value;
+        let table = source.table.value;
+        let storage = table_name(table);
+        let Some(filter) = rows.filter.as_deref() else {
+            writeln!(out, "        self.{storage}.clear();").unwrap();
+            return;
+        };
+        out.push_str("        {\n");
+        self.select_indices(
+            out,
+            table,
+            source.binding.as_ref(),
+            Some(filter),
+            parameters,
+            "            ",
+        );
+        out.push_str(concat!(
+            "            let mut __sf_selected = __sf_selected.into_iter().peekable();\n",
+            "            let mut __sf_index = 0;\n",
+        ));
+        writeln!(out, "            self.{storage}.retain(|_| {{").unwrap();
+        out.push_str(concat!(
+            "                let selected = __sf_selected.next_if_eq(&__sf_index).is_some();\n",
+            "                __sf_index += 1;\n",
+            "                !selected\n",
+            "            });\n",
+            "        }\n",
+        ));
+    }
+
     fn select_indices(
         &self,
         out: &mut String,
@@ -468,7 +505,9 @@ impl Emitter<'_> {
                 let operand = |value: &ValueOp, or: bool| {
                     let rendered = self.value(value, parameters, indent);
                     let group = match &value.value.kind {
-                        ValueKind::Compute(Compute::Equal(..)) => !or,
+                        ValueKind::Compute(
+                            Compute::Equal(..) | Compute::Greater(..),
+                        ) => !or,
                         ValueKind::Compute(
                             Compute::Or(..) | Compute::If(..),
                         ) => true,
@@ -488,6 +527,15 @@ impl Emitter<'_> {
                             operand(b, false)
                         )
                     }
+                    Compute::Greater(a, b) => {
+                        format!("{} > {}", operand(a, false), operand(b, false))
+                    }
+                    Compute::Subtract(a, b) => format!(
+                        "({}).checked_sub({}).ok_or(Error::IntegerOverflow {{ span: {} }})?",
+                        render(a),
+                        render(b),
+                        span_literal(&op.span)
+                    ),
                     Compute::Or(a, b) => {
                         format!("{} || {}", operand(a, true), operand(b, true))
                     }
@@ -530,7 +578,8 @@ impl Emitter<'_> {
                 out
             }
             ValueKind::Literal(literal) => match literal {
-                Literal::Integer(value) => {
+                Literal::Integer(_) | Literal::NegativeInteger(_) => {
+                    let value = literal.integer_value().unwrap();
                     format!("{value}{}", self.ty(&op.value.ty))
                 }
                 Literal::Bool(value) => value.to_string(),
@@ -793,6 +842,7 @@ pub enum Error {
     MissingValue { span: Option<(usize, usize)> },
     MultipleMatches { span: Option<(usize, usize)> },
     CountOverflow { span: Option<(usize, usize)> },
+    IntegerOverflow { span: Option<(usize, usize)> },
     Unique {
         table: &'static str,
         fields: &'static [&'static str],

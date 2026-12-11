@@ -247,6 +247,15 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     fields,
                 }
             }
+            Statement::Delete(rows) => {
+                self.enter_row(&rows.source, locals)?;
+                let filter = self.filter(&rows.filter, locals)?;
+                self.leave_row(&rows.source, locals);
+                Statement::Delete(Rows {
+                    source: rows.source.clone(),
+                    filter,
+                })
+            }
             Statement::Insert(insert) => {
                 Statement::Insert(self.insert(insert, locals)?)
             }
@@ -440,6 +449,14 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Equal(Box::new(a), Box::new(b))
             }
+            Compute::Greater(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::Greater(Box::new(a), Box::new(b))
+            }
+            Compute::Subtract(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::Subtract(Box::new(a), Box::new(b))
+            }
             Compute::Or(a, b) => Compute::Or(
                 Box::new(self.expression(a, Some(&boolean), locals)?),
                 Box::new(self.expression(b, Some(&boolean), locals)?),
@@ -500,19 +517,16 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         span: &Option<Range<usize>>,
     ) -> Result<Type, Diagnostic> {
         let scalar = match literal {
-            Literal::Integer(value) => {
+            Literal::Integer(_) | Literal::NegativeInteger(_) => {
                 let scalar = match expected {
                     Some(Type::Scalar(scalar))
-                        if scalar.max_unsigned_literal().is_some() =>
+                        if scalar.integer_range().is_some() =>
                     {
                         *scalar
                     }
                     _ => Scalar::I64,
                 };
-                if scalar
-                    .max_unsigned_literal()
-                    .is_some_and(|max| *value > max)
-                {
+                if !literal.fits_type(&Type::Scalar(scalar)) {
                     return Err(Diagnostic::new(
                         format!(
                             "integer literal does not fit {}",
@@ -644,6 +658,30 @@ pub(crate) fn compute_type<'b, V: 'b>(
             catalog.equality_type(ty, span)?;
             check(ty, b)?;
             boolean
+        }
+        Compute::Greater(a, b) => {
+            let (ty, span) = type_and_span(a);
+            if !matches!(ty, Type::Scalar(scalar) if *scalar == Scalar::Text || scalar.integer_range().is_some())
+            {
+                return Err(Diagnostic::new(
+                    "ordering requires integers or text",
+                    span,
+                ));
+            }
+            check(ty, b)?;
+            boolean
+        }
+        Compute::Subtract(a, b) => {
+            let (ty, span) = type_and_span(a);
+            if !matches!(ty, Type::Scalar(scalar) if scalar.integer_range().is_some())
+            {
+                return Err(Diagnostic::new(
+                    "subtraction requires integers",
+                    span,
+                ));
+            }
+            check(ty, b)?;
+            ty.clone()
         }
         Compute::Or(a, b) => {
             check(&boolean, a)?;

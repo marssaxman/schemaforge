@@ -122,6 +122,9 @@ impl Planner {
                         .writes(rows.source.value.table.value, fields)?,
                 }
             }
+            logical::Statement::Delete(rows) => {
+                plan::Statement::Delete(self.rows(rows)?)
+            }
             logical::Statement::Insert(insert) => {
                 plan::Statement::Append(plan::Append {
                     table: insert.table.clone(),

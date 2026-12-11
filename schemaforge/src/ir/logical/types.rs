@@ -43,6 +43,7 @@ pub enum Statement {
         rows: Rows<ValueOp>,
         fields: Vec<Spanned<FieldValue>>,
     },
+    Delete(Rows<ValueOp>),
     Insert(Insert),
     Return(Option<ValueOp>),
 }

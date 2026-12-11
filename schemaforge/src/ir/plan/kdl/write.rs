@@ -3,12 +3,12 @@ use std::iter::once;
 use kdl::{KdlDocument, KdlNode};
 
 use crate::ir::ast::Spanned;
-use crate::ir::kdl::{atom, node, with_children, with_span};
+use crate::ir::kdl::{node, with_children, with_span};
 use crate::ir::schema::kdl::write::{
     binding, compute_parts, field, id, name, result_type, table, type_node,
-    write_filter, write_let, write_rows, write_selector, write_unique,
+    write_filter, write_let, write_literal, write_rows, write_selector,
+    write_unique,
 };
-use crate::ir::schema::Literal;
 
 use super::super::types::*;
 
@@ -88,6 +88,7 @@ fn statement(stmt: &Spanned<Statement>) -> KdlNode {
             "update",
             write_rows(rows, value).chain(inputs.iter().map(slot_value)),
         ),
+        Statement::Delete(rows) => node("delete", write_rows(rows, value)),
         Statement::Return(result) => node("return", result.iter().map(value)),
     };
     with_span(statement, stmt.span.as_ref())
@@ -134,11 +135,7 @@ fn value(op: &ValueOp) -> KdlNode {
             children.extend(write_rows(rows, value));
             KdlNode::new("count")
         }
-        ValueKind::Literal(literal) => match literal {
-            Literal::Integer(number) => atom("integer", number.to_string()),
-            Literal::Text(text) => atom("text", text.as_str()),
-            Literal::Bool(value) => atom("bool", *value),
-        },
+        ValueKind::Literal(literal) => write_literal(literal),
         ValueKind::LoadSlot {
             base,
             slot: address,

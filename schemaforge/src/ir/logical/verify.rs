@@ -4,7 +4,7 @@ use std::ops::Range;
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, Diagnostic, Field, Literal, LocalId, Scalar, Scan, Type,
+    Binding, Diagnostic, Field, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
@@ -112,6 +112,11 @@ impl Verifier<'_> {
                                 Context::ReadOnly,
                                 false,
                             )?;
+                            scope.leave_row(rows.source.value.binding.as_ref());
+                        }
+                        Statement::Delete(rows) => {
+                            self.enter_rows(&rows.source, &mut scope)?;
+                            self.filter(&rows.filter, &mut scope)?;
                             scope.leave_row(rows.source.value.binding.as_ref());
                         }
                         Statement::Insert(insert) => {
@@ -277,15 +282,7 @@ impl Verifier<'_> {
                     .map_err(|err| err.with_related(&decl.ty.span))
             }
             ValueKind::Literal(literal) => {
-                let matches = match (literal, ty) {
-                    (Literal::Integer(value), Type::Scalar(scalar)) => scalar
-                        .max_unsigned_literal()
-                        .is_some_and(|max| *value <= max),
-                    (Literal::Bool(_), Type::Scalar(Scalar::Bool))
-                    | (Literal::Text(_), Type::Scalar(Scalar::Text)) => true,
-                    _ => false,
-                };
-                if !matches {
+                if !literal.fits_type(ty) {
                     return Err(Diagnostic::new(
                         "literal does not fit its type",
                         &value.span,
