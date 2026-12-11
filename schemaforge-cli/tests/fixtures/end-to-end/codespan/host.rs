@@ -1,4 +1,11 @@
-use schemaforge_generated_source_lines::{ByteRange, Db, Error, LineStart};
+use std::sync::Arc;
+
+use schemaforge_generated_source_lines::{ByteRange, Error, LineStart};
+
+#[derive(Clone)]
+struct Source(Arc<[u8]>);
+
+type Db = schemaforge_generated_source_lines::Db<Source>;
 
 #[test]
 fn empty_lines_have_present_ranges() {
@@ -9,6 +16,7 @@ fn empty_lines_have_present_ranges() {
         .add_file(
             name.clone(),
             bytes.len().try_into().unwrap(),
+            Source(Arc::from(bytes)),
             vec![
                 LineStart {
                     ordinal: 0,
@@ -48,14 +56,7 @@ fn empty_lines_have_present_ranges() {
     observe_original(&db);
 
     let empty = db
-        .add_file(
-            name,
-            0,
-            vec![LineStart {
-                ordinal: 0,
-                start: 0,
-            }],
-        )
+        .add_file(name, 0, Source(Arc::from(&b""[..])), one_line())
         .unwrap();
     assert_ne!(file, empty);
     assert_eq!(
@@ -72,10 +73,8 @@ fn file_references_belong_to_the_issuing_store() {
         db.add_file(
             b"empty.rs".to_vec(),
             0,
-            vec![LineStart {
-                ordinal: 0,
-                start: 0,
-            }],
+            Source(Arc::from(&b""[..])),
+            one_line(),
         )
         .unwrap()
     };
@@ -86,4 +85,36 @@ fn file_references_belong_to_the_issuing_store() {
     assert_ne!(local, foreign);
     assert_eq!(db.line_index(foreign, 0), Err(Error::WrongStore));
     assert_eq!(db.line_index(local, 0), Ok(Some(0)));
+}
+
+#[test]
+fn source_handle_outlives_edits_and_the_store() {
+    let mut db = Db::new();
+    let input = Source(Arc::from(&b"first"[..]));
+    let file = db
+        .add_file(b"first.rs".to_vec(), 5, input.clone(), one_line())
+        .unwrap();
+    drop(input);
+
+    let retained = db.read_source(file).unwrap().expect("stored source");
+    let other = db
+        .add_file(
+            b"other.rs".to_vec(),
+            6,
+            Source(Arc::from(&b"second"[..])),
+            one_line(),
+        )
+        .unwrap();
+    assert_eq!(&*db.read_source(other).unwrap().unwrap().0, b"second");
+    assert_eq!(&*retained.0, b"first");
+
+    drop(db);
+    assert_eq!(&*retained.0, b"first");
+}
+
+fn one_line() -> Vec<LineStart> {
+    vec![LineStart {
+        ordinal: 0,
+        start: 0,
+    }]
 }

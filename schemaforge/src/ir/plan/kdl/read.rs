@@ -38,6 +38,7 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
+        "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(VectorLayout {
             slots: node.child(|raw| group(raw, "vector", field))?,
             unique: node.children(|raw| read_unique(raw, "slot", Slot))?,

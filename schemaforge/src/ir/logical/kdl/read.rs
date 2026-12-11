@@ -38,6 +38,7 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
+        "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {
             parameters: node.child(parameters)?,

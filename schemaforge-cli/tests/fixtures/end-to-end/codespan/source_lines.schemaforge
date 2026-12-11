@@ -2,6 +2,8 @@
 dialect 1;
 schema source_lines;
 
+opaque Source;
+
 type LineStart = { ordinal: i64, start: i64 };
 type ByteRange = { start: i64, end: i64 };
 
@@ -9,6 +11,7 @@ table File {
   identity id,
   name: text,
   byte_length: i64,
+  source: Source,
 }
 
 table Line {
@@ -19,8 +22,9 @@ table Line {
   unique (file, start),
 }
 
-proc add_file(name: text, byte_length: i64, starts: seq<LineStart>) -> ref<File> {
-  let file = insert File { name = name, byte_length = byte_length };
+proc add_file(name: text, byte_length: i64, source: Source,
+              starts: seq<LineStart>) -> ref<File> {
+  let file = insert File { name = name, byte_length = byte_length, source = source };
   insert Line
     from line in starts
     values { file = file, ordinal = line.ordinal, start = line.start };
@@ -58,4 +62,10 @@ query line_range(file: ref<File>, ordinal: i64) -> optional<ByteRange> {
     start = line.start,
     end = range_end(file, next_line_start(file, ordinal)),
   })
+}
+
+query read_source(id: ref<File>) -> optional<Source> {
+  from file in File
+  where file.id == id
+  select maybe_one file.source
 }

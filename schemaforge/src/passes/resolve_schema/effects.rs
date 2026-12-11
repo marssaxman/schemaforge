@@ -46,7 +46,7 @@ pub fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
                     }
                 }
             }
-            DeclKind::Record(_) | DeclKind::Table(_) => (),
+            DeclKind::Record(_) | DeclKind::Table(_) | DeclKind::Opaque => (),
         }
     }
     Ok(())

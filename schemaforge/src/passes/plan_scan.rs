@@ -63,6 +63,7 @@ impl Planner {
             logical::DeclKind::Record(fields) => {
                 plan::DeclKind::Record(fields.clone())
             }
+            logical::DeclKind::Opaque => plan::DeclKind::Opaque,
             logical::DeclKind::Table(_) => {
                 plan::DeclKind::Table(self.layouts[&input.value.id].clone())
             }

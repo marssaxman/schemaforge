@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use crate::ir::schema::Literal;
 
+use super::names::ident;
+
 pub(super) enum Visibility {
     Public,
     Private,
@@ -13,11 +15,13 @@ pub(super) enum Visibility {
 pub(super) fn record<'a>(
     out: &mut String,
     name: &str,
+    derives: &[&str],
     fields: impl Iterator<Item = (&'a str, String)>,
 ) {
     writeln!(
         out,
-        "#[derive(Clone, Debug, PartialEq, Eq)]\npub struct {name} {{"
+        "#[derive({})]\npub struct {name} {{",
+        derives.join(", ")
     )
     .unwrap();
     for (field, ty) in fields {
@@ -72,93 +76,6 @@ pub(super) fn literal(
         Literal::Bool(value) => value.to_string(),
         Literal::Text(value) => format!("{value:?}.as_bytes().to_vec()"),
     }
-}
-
-pub(super) fn ident(name: &str) -> String {
-    let mut chars = name.chars();
-    let valid = chars
-        .next()
-        .is_some_and(|ch| ch == '_' || ch.is_ascii_alphabetic())
-        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric());
-    if !valid
-        || name.starts_with("__sf_")
-        || name.starts_with("__SfRow")
-        || name.starts_with("__SfRef")
-        || matches!(
-            name,
-            "_" | "self"
-                | "Self"
-                | "super"
-                | "crate"
-                | "Db"
-                | "Error"
-                | "__SfStoreId"
-                | "default"
-                | "new"
-                | "Ok"
-                | "Err"
-                | "Some"
-                | "None"
-        )
-    {
-        let mut escaped = String::from("__sf_name_");
-        for byte in name.bytes() {
-            write!(escaped, "{byte:02x}").unwrap();
-        }
-        return escaped;
-    }
-    if matches!(
-        name,
-        "as" | "async"
-            | "await"
-            | "break"
-            | "const"
-            | "continue"
-            | "dyn"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "static"
-            | "struct"
-            | "trait"
-            | "true"
-            | "type"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-            | "abstract"
-            | "become"
-            | "box"
-            | "do"
-            | "final"
-            | "macro"
-            | "override"
-            | "priv"
-            | "try"
-            | "typeof"
-            | "unsized"
-            | "virtual"
-            | "yield"
-    ) {
-        return format!("r#{name}");
-    }
-    name.into()
 }
 
 pub(super) fn span_literal(span: &Option<Range<usize>>) -> String {

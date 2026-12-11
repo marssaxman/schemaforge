@@ -18,6 +18,7 @@ pub struct LocalId(pub u32);
 pub enum Type {
     Scalar(Scalar),
     Named(DeclId),
+    Opaque(DeclId),
     Row(DeclId),
     Ref(DeclId),
     Seq(Box<Type>),
@@ -92,6 +93,7 @@ pub struct Declaration<T = Type> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclKind<T = Type> {
     Record(Vec<Spanned<Field>>),
+    Opaque,
     Table(Table),
     Proc {
         parameters: Vec<Spanned<Binding>>,

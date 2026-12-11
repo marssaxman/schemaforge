@@ -46,6 +46,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         let catalog = Catalog::new(schema.declarations.iter().map(|decl| {
             let kind = match &decl.value.kind {
                 DeclKind::Record(fields) => DataKind::Record(fields),
+                DeclKind::Opaque => DataKind::Opaque,
                 DeclKind::Table(table) => DataKind::Table(&table.fields),
                 DeclKind::Proc { .. } => DataKind::Operation,
                 DeclKind::Query {
@@ -78,7 +79,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     fn check_declarations(&self) -> Result<(), Diagnostic> {
         for decl in &self.schema.declarations {
             match &decl.value.kind {
-                DeclKind::Record(_) => {}
+                DeclKind::Record(_) | DeclKind::Opaque => {}
                 DeclKind::Table(table) => {
                     self.catalog.check_unique(&table.fields, &table.unique)?
                 }
@@ -120,6 +121,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     ) -> Result<Spanned<Declaration>, Diagnostic> {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DeclKind::Record(fields.clone()),
+            DeclKind::Opaque => DeclKind::Opaque,
             DeclKind::Table(fields) => DeclKind::Table(fields.clone()),
             DeclKind::Proc {
                 parameters,

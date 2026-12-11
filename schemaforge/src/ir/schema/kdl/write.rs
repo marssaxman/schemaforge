@@ -29,6 +29,7 @@ fn declaration(value: &Spanned<Declaration>) -> KdlNode {
             children.extend(fields.iter().map(field));
             "record"
         }
+        DeclKind::Opaque => "opaque",
         DeclKind::Table(table) => {
             children.extend(write_table(table));
             "table"
@@ -75,6 +76,7 @@ pub(in crate::ir) fn type_node(ty: &Type) -> KdlNode {
     match ty {
         Type::Scalar(scalar) => atom("scalar", scalar.name()),
         Type::Named(record) => id("named", record.0),
+        Type::Opaque(opaque) => id("opaque", opaque.0),
         Type::Row(table) => id("row", table.0),
         Type::Ref(table) => id("ref", table.0),
         Type::Seq(element) => node("seq", [type_node(element)]),

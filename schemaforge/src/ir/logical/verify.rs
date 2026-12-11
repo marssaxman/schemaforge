@@ -17,6 +17,7 @@ pub fn verify(ir: &LogicalIr) -> Result<(), Diagnostic> {
     let catalog = Catalog::new(ir.declarations.iter().map(|decl| {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
+            DeclKind::Opaque => DataKind::Opaque,
             DeclKind::Table(table) => DataKind::Table(&table.fields),
             DeclKind::Proc { .. } => DataKind::Operation,
             DeclKind::Query {
@@ -58,7 +59,7 @@ impl Verifier<'_> {
         decl: &Spanned<Declaration>,
     ) -> Result<(), Diagnostic> {
         match &decl.value.kind {
-            DeclKind::Record(_) => Ok(()),
+            DeclKind::Record(_) | DeclKind::Opaque => Ok(()),
             DeclKind::Table(table) => {
                 self.catalog.check_unique(&table.fields, &table.unique)
             }

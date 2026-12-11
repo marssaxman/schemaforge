@@ -31,6 +31,7 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
             children.extend(fields.iter().map(field));
             "record"
         }
+        DeclKind::Opaque => "opaque",
         DeclKind::Table(table) => {
             children.extend(write_table(table));
             "table"

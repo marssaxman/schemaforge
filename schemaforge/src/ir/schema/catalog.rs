@@ -12,6 +12,7 @@ type Span = Option<Range<usize>>;
 #[derive(Clone, Copy)]
 pub(crate) enum DataKind<'a> {
     Record(&'a [Spanned<Field>]),
+    Opaque,
     Table(&'a [Spanned<Field>]),
     Query(&'a [Spanned<Binding>], &'a Spanned<Type>),
     Operation,
@@ -104,6 +105,16 @@ impl<'a> Catalog<'a> {
             Type::Scalar(_) => {}
             Type::Named(id) => {
                 self.record(*id, span)?;
+            }
+            Type::Opaque(id) => {
+                let decl = self.lookup(*id, span)?;
+                if !matches!(decl.kind, DataKind::Opaque) {
+                    return Err(Diagnostic::new(
+                        format!("{} is not an opaque type", decl.name.value),
+                        span,
+                    )
+                    .with_related(&decl.name.span));
+                }
             }
             Type::Row(id) => {
                 self.table(*id, span)?;
@@ -234,6 +245,10 @@ impl<'a> Catalog<'a> {
             Type::Row(_) => {
                 Err(Diagnostic::new("table rows do not support equality", span))
             }
+            Type::Opaque(_) => Err(Diagnostic::new(
+                "opaque values do not support equality",
+                span,
+            )),
             Type::Named(id) => {
                 for field in self.record(*id, span)? {
                     self.equality_type(&field.value.ty.value, span)?;
@@ -333,7 +348,7 @@ impl<'a> Catalog<'a> {
         };
         match ty {
             Type::Scalar(scalar) => scalar.name().into(),
-            Type::Named(id) | Type::Row(id) => name(*id),
+            Type::Named(id) | Type::Opaque(id) | Type::Row(id) => name(*id),
             Type::Ref(id) => format!("ref<{}>", name(*id)),
             Type::Seq(inner) => format!("seq<{}>", self.type_name(inner)),
             Type::Optional(inner) => {

@@ -54,6 +54,7 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
+        "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {
             parameters: node.child(parameters)?,
@@ -79,6 +80,7 @@ fn read_type(node: &mut Node) -> Result<Type, Error> {
             })?)
         }
         "named" => Type::Named(DeclId(id(node)?)),
+        "opaque" => Type::Opaque(DeclId(id(node)?)),
         "row" => Type::Row(DeclId(id(node)?)),
         "ref" => Type::Ref(DeclId(id(node)?)),
         "seq" => Type::Seq(Box::new(node.child(plain_type)?)),

@@ -14,6 +14,7 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
     let catalog = Catalog::new(plan.declarations.iter().map(|decl| {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
+            DeclKind::Opaque => DataKind::Opaque,
             DeclKind::Table(layout) => DataKind::Table(&layout.slots),
             DeclKind::Proc { .. } => DataKind::Operation,
             DeclKind::Query {
@@ -60,7 +61,7 @@ struct Scope {
 impl Verifier<'_> {
     fn declaration(&self, kind: &DeclKind) -> Result<(), Diagnostic> {
         match kind {
-            DeclKind::Record(_) => Ok(()),
+            DeclKind::Record(_) | DeclKind::Opaque => Ok(()),
             DeclKind::Table(layout) => {
                 for clause in &layout.unique {
                     if clause.value.is_empty() {

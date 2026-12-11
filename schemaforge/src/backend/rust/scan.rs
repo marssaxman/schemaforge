@@ -1,6 +1,6 @@
 //! Emit the vector scan store and its execution logic from a physical plan.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ir::ast::Spanned;
@@ -11,22 +11,22 @@ use crate::ir::schema::{
     Binding, Compute, DeclId, Diagnostic, Field, LocalId, Rows, Scalar, Type,
 };
 
-use super::render::{self, ident, span_literal, Visibility, ERROR_API};
+use super::names::{
+    binding_name, ident, opaque_parameter, proc_implementation,
+    query_implementation, ref_type, row_type, table_name, unique_check_name,
+    STORE_ID_TYPE,
+};
+use super::render::{self, span_literal, Visibility, ERROR_API};
 
 pub fn emit(plan: &plan::PlanIr) -> Result<String, Diagnostic> {
     plan::verify(plan)?;
-    let emitter = Emitter {
-        declarations: plan
-            .declarations
-            .iter()
-            .map(|decl| (decl.value.id, &decl.value))
-            .collect(),
-    };
-    Ok(emitter.library(plan))
+    Ok(Emitter::new(plan).library(plan))
 }
 
 struct Emitter<'a> {
     declarations: HashMap<DeclId, &'a Declaration>,
+    opaques: Vec<DeclId>,
+    opaque_dependencies: HashMap<DeclId, Vec<DeclId>>,
 }
 
 // Lowest to highest Rust precedence among the emitted infix operators.
@@ -37,7 +37,78 @@ enum Precedence {
     Comparison,
 }
 
-impl Emitter<'_> {
+impl<'a> Emitter<'a> {
+    fn new(plan: &'a plan::PlanIr) -> Self {
+        let mut emitter = Self {
+            declarations: plan
+                .declarations
+                .iter()
+                .map(|decl| (decl.value.id, &decl.value))
+                .collect(),
+            opaques: plan
+                .declarations
+                .iter()
+                .filter_map(|decl| {
+                    matches!(decl.value.kind, DeclKind::Opaque)
+                        .then_some(decl.value.id)
+                })
+                .collect(),
+            opaque_dependencies: HashMap::new(),
+        };
+        if !emitter.opaques.is_empty() {
+            for decl in &plan.declarations {
+                let id = decl.value.id;
+                let ty = match decl.value.kind {
+                    DeclKind::Record(_) => Type::Named(id),
+                    DeclKind::Table(_) => Type::Row(id),
+                    _ => continue,
+                };
+                let mut opaques = HashSet::new();
+                emitter.collect_opaques(&ty, &mut HashSet::new(), &mut opaques);
+                let ordered = emitter
+                    .opaques
+                    .iter()
+                    .copied()
+                    .filter(|id| opaques.contains(id))
+                    .collect();
+                emitter.opaque_dependencies.insert(id, ordered);
+            }
+        }
+        emitter
+    }
+
+    fn collect_opaques(
+        &self,
+        ty: &Type,
+        visited: &mut HashSet<DeclId>,
+        opaques: &mut HashSet<DeclId>,
+    ) {
+        match ty {
+            Type::Opaque(id) => {
+                opaques.insert(*id);
+            }
+            Type::Named(id) | Type::Row(id) => {
+                if visited.insert(*id) {
+                    for field in self.fields(*id) {
+                        self.collect_opaques(
+                            &field.value.ty.value,
+                            visited,
+                            opaques,
+                        );
+                    }
+                }
+            }
+            Type::Seq(inner) | Type::Optional(inner) => {
+                self.collect_opaques(inner, visited, opaques)
+            }
+            Type::Scalar(_) | Type::Ref(_) => {}
+        }
+    }
+
+    fn opaques_in(&self, id: DeclId) -> &[DeclId] {
+        self.opaque_dependencies.get(&id).map_or(&[], Vec::as_slice)
+    }
+
     fn library(&self, plan: &plan::PlanIr) -> String {
         let mut out = String::from(ERROR_API);
         let mut has_identities = false;
@@ -45,7 +116,12 @@ impl Emitter<'_> {
             let decl = &decl.value;
             match &decl.kind {
                 DeclKind::Record(fields) => {
-                    self.record(&mut out, &ident(&decl.name.value), fields);
+                    self.record(
+                        &mut out,
+                        decl.id,
+                        &ident(&decl.name.value),
+                        fields,
+                    );
                 }
                 DeclKind::Table(layout) => {
                     if layout.slots.iter().any(|field| field.value.identity) {
@@ -54,20 +130,56 @@ impl Emitter<'_> {
                         writeln!(out, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct {reference} {{\n    store: u64,\n    row: u64,\n}}\n").unwrap();
                     }
                     out.push_str("#[doc(hidden)]\n");
-                    self.record(&mut out, &row_type(decl.id), &layout.slots);
+                    self.record(
+                        &mut out,
+                        decl.id,
+                        &row_type(decl.id),
+                        &layout.slots,
+                    );
                 }
-                DeclKind::Proc { .. } | DeclKind::Query { .. } => {}
+                DeclKind::Opaque
+                | DeclKind::Proc { .. }
+                | DeclKind::Query { .. } => {}
             }
         }
         if has_identities {
-            out.push_str(STORE_ID_API);
+            writeln!(out, "#[derive(Clone, Copy)]\nstruct {STORE_ID_TYPE}(u64);\n\nimpl Default for {STORE_ID_TYPE} {{").unwrap();
+            out.push_str(STORE_ID_DEFAULT);
         }
 
-        out.push_str("#[derive(Default)]\npub struct Db {\n");
+        let generics = type_parameters(&self.opaques);
+        let arguments = type_arguments(&self.opaques);
+        let unused_opaques = self
+            .opaques
+            .iter()
+            .copied()
+            .filter(|id| {
+                !plan.declarations.iter().any(|decl| {
+                    matches!(decl.value.kind, DeclKind::Table(_))
+                        && self.opaques_in(decl.value.id).contains(id)
+                })
+            })
+            .map(opaque_parameter)
+            .collect::<Vec<_>>();
+
+        if self.opaques.is_empty() {
+            out.push_str("#[derive(Default)]\n");
+        } else {
+            let names = self
+                .opaques
+                .iter()
+                .map(|id| format!("`{}`", self.declarations[id].name.value))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(out, "/// Supply Rust types for the opaque declarations in order ({names}).").unwrap();
+        }
+        writeln!(out, "pub struct Db{generics} {{").unwrap();
         if has_identities {
-            out.push_str(
-                "    __sf_store: __SfStoreId,\n    __sf_next_row: u64,\n",
-            );
+            writeln!(
+                out,
+                "    __sf_store: {STORE_ID_TYPE},\n    __sf_next_row: u64,"
+            )
+            .unwrap();
         }
         for decl in &plan.declarations {
             if matches!(decl.value.kind, DeclKind::Table(_)) {
@@ -76,12 +188,44 @@ impl Emitter<'_> {
                     out,
                     "    {}: ::std::vec::Vec<{}>,",
                     table_name(id),
-                    row_type(id)
+                    self.ty(&Type::Row(id)),
                 )
                 .unwrap();
             }
         }
-        out.push_str("}\n\nimpl Db {\n    pub fn new() -> Self {\n        Self::default()\n    }\n\n");
+        if !unused_opaques.is_empty() {
+            writeln!(
+                out,
+                "    __sf_opaque: ::core::marker::PhantomData<fn() -> ({},)>,",
+                unused_opaques.join(", ")
+            )
+            .unwrap();
+        }
+        writeln!(out, "}}\n\nimpl{generics} Db{arguments} {{").unwrap();
+        if self.opaques.is_empty() {
+            out.push_str("    pub fn new() -> Self {\n        Self::default()\n    }\n\n");
+        } else {
+            out.push_str("    pub fn new() -> Self {\n        Self {\n");
+            if has_identities {
+                out.push_str("            __sf_store: ::core::default::Default::default(),\n            __sf_next_row: 0,\n");
+            }
+            for decl in &plan.declarations {
+                if matches!(decl.value.kind, DeclKind::Table(_)) {
+                    writeln!(
+                        out,
+                        "            {}: ::std::vec::Vec::new(),",
+                        table_name(decl.value.id)
+                    )
+                    .unwrap();
+                }
+            }
+            if !unused_opaques.is_empty() {
+                out.push_str(
+                    "            __sf_opaque: ::core::marker::PhantomData,\n",
+                );
+            }
+            out.push_str("        }\n    }\n\n");
+        }
         if plan.declarations.iter().any(|decl| {
             matches!(
                 decl.value.kind,
@@ -96,6 +240,11 @@ impl Emitter<'_> {
             );
             if has_identities {
                 out.push_str("            __sf_store: self.__sf_store,\n            __sf_next_row: self.__sf_next_row,\n");
+            }
+            if !unused_opaques.is_empty() {
+                out.push_str(
+                    "            __sf_opaque: ::core::marker::PhantomData,\n",
+                );
             }
             for decl in &plan.declarations {
                 if matches!(decl.value.kind, DeclKind::Table(_)) {
@@ -162,8 +311,7 @@ impl Emitter<'_> {
                     );
                     out.push_str(&self.argument_checks(parameters));
                     if *transactional {
-                        let implementation =
-                            format!("__sf_proc_{}", decl.value.id.0);
+                        let implementation = proc_implementation(decl.value.id);
                         let args = argument_names(parameters);
                         out.push_str("        let mut __sf_next = self.__sf_candidate();\n");
                         writeln!(out, "        let __sf_result = __sf_next.{implementation}({args})?;").unwrap();
@@ -183,17 +331,35 @@ impl Emitter<'_> {
                 DeclKind::Table(layout) if !layout.unique.is_empty() => {
                     self.unique_checks(&mut out, decl.value.id, layout);
                 }
-                DeclKind::Record(_) | DeclKind::Table(_) => {}
+                DeclKind::Opaque | DeclKind::Record(_) | DeclKind::Table(_) => {
+                }
             }
         }
         out.push_str("}\n");
+        if !self.opaques.is_empty() {
+            writeln!(out, "\nimpl{generics} ::core::default::Default for Db{arguments} {{\n    fn default() -> Self {{\n        Self::new()\n    }}\n}}").unwrap();
+        }
         out
     }
 
-    fn record(&self, out: &mut String, name: &str, fields: &[Spanned<Field>]) {
+    fn record(
+        &self,
+        out: &mut String,
+        id: DeclId,
+        name: &str,
+        fields: &[Spanned<Field>],
+    ) {
+        let opaques = self.opaques_in(id);
+        let name = format!("{name}{}", type_parameters(opaques));
+        let derives = if opaques.is_empty() {
+            &["Clone", "Debug", "PartialEq", "Eq"][..]
+        } else {
+            &["Clone"][..]
+        };
         render::record(
             out,
-            name,
+            &name,
+            derives,
             fields.iter().map(|field| {
                 let field = &field.value;
                 (field.name.value.as_str(), self.ty(&field.ty.value))
@@ -354,19 +520,14 @@ impl Emitter<'_> {
                 format!("{indent}{header} {{\n{checks}{indent}}}\n")
             }
             Type::Named(id) | Type::Row(id) => {
-                let fields = match &self.declarations[id].kind {
-                    DeclKind::Record(fields) => fields,
-                    DeclKind::Table(layout) => &layout.slots,
-                    _ => unreachable!("verified data declaration"),
-                };
-                fields.iter().filter(|field| !field.value.identity).map(|field| self.reference_checks(
+                self.fields(*id).iter().filter(|field| !field.value.identity).map(|field| self.reference_checks(
                     &field.value.ty.value,
                     &format!("({value}).{}", ident(&field.value.name.value)),
                     indent,
                     failure,
                 )).collect()
             }
-            Type::Scalar(_) => String::new(),
+            Type::Scalar(_) | Type::Opaque(_) => String::new(),
         }
     }
 
@@ -406,8 +567,8 @@ impl Emitter<'_> {
         if !self.layout(table).unique.is_empty() {
             writeln!(
                 out,
-                "        Self::__sf_unique_{}(&self.{}, {})?;",
-                table.0,
+                "        Self::{}(&self.{}, {})?;",
+                unique_check_name(table),
                 table_name(table),
                 span_literal(span)
             )
@@ -451,7 +612,7 @@ impl Emitter<'_> {
         layout: &plan::VectorLayout,
     ) {
         let name = &self.declarations[&table].name.value;
-        writeln!(out, "    fn __sf_unique_{}(rows: &[{}], edit: Option<(usize, usize)>) -> Result<(), Error> {{", table.0, row_type(table)).unwrap();
+        writeln!(out, "    fn {}(rows: &[{}], edit: Option<(usize, usize)>) -> Result<(), Error> {{", unique_check_name(table), self.ty(&Type::Row(table))).unwrap();
         out.push_str("        for (index, row) in rows.iter().enumerate() {\n            for previous in &rows[..index] {\n");
         for clause in &layout.unique {
             let fields = clause
@@ -525,8 +686,8 @@ impl Emitter<'_> {
         if !self.layout(table).unique.is_empty() {
             writeln!(
                 out,
-                "            Self::__sf_unique_{}(&__sf_replacement, {})?;",
-                table.0,
+                "            Self::{}(&__sf_replacement, {})?;",
+                unique_check_name(table),
                 span_literal(span)
             )
             .unwrap();
@@ -903,12 +1064,29 @@ impl Emitter<'_> {
             .value
     }
 
+    fn fields(&self, id: DeclId) -> &[Spanned<Field>] {
+        match &self.declarations[&id].kind {
+            DeclKind::Record(fields) => fields,
+            DeclKind::Table(layout) => &layout.slots,
+            _ => unreachable!("verified data declaration"),
+        }
+    }
+
     fn ty(&self, ty: &Type) -> String {
         match ty {
             Type::Scalar(Scalar::Text) => "::std::vec::Vec<u8>".into(),
             Type::Scalar(scalar) => scalar.name().into(),
-            Type::Named(id) => ident(&self.declarations[id].name.value),
-            Type::Row(id) => row_type(*id),
+            Type::Named(id) => format!(
+                "{}{}",
+                ident(&self.declarations[id].name.value),
+                type_arguments(self.opaques_in(*id))
+            ),
+            Type::Opaque(id) => opaque_parameter(*id),
+            Type::Row(id) => format!(
+                "{}{}",
+                row_type(*id),
+                type_arguments(self.opaques_in(*id))
+            ),
             Type::Seq(element) => {
                 format!("::std::vec::Vec<{}>", self.ty(element))
             }
@@ -942,20 +1120,25 @@ fn owned(place: String, ty: &Type) -> String {
     }
 }
 
-fn binding_name(id: LocalId) -> String {
-    format!("__sf_binding_{}", id.0)
+fn type_parameters(opaques: &[DeclId]) -> String {
+    generic_list(
+        opaques.iter().map(|&id| {
+            format!("{}: ::core::clone::Clone", opaque_parameter(id))
+        }),
+    )
 }
 
-fn row_type(id: DeclId) -> String {
-    format!("__SfRow{}", id.0)
+fn type_arguments(opaques: &[DeclId]) -> String {
+    generic_list(opaques.iter().copied().map(opaque_parameter))
 }
 
-fn ref_type(id: DeclId) -> String {
-    format!("__SfRef{}", id.0)
-}
-
-fn query_implementation(id: DeclId) -> String {
-    format!("__sf_query_{}", id.0)
+fn generic_list(items: impl Iterator<Item = String>) -> String {
+    let items: Vec<_> = items.collect();
+    if items.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", items.join(", "))
+    }
 }
 
 fn argument_names(parameters: &[Spanned<Binding>]) -> String {
@@ -966,15 +1149,7 @@ fn argument_names(parameters: &[Spanned<Binding>]) -> String {
         .join(", ")
 }
 
-fn table_name(id: DeclId) -> String {
-    format!("__sf_table_{}", id.0)
-}
-
-const STORE_ID_API: &str = r#"#[derive(Clone, Copy)]
-struct __SfStoreId(u64);
-
-impl Default for __SfStoreId {
-    fn default() -> Self {
+const STORE_ID_DEFAULT: &str = r#"    fn default() -> Self {
         use ::std::sync::atomic::{AtomicU64, Ordering};
         static NEXT_STORE: AtomicU64 = AtomicU64::new(0);
         Self(NEXT_STORE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))

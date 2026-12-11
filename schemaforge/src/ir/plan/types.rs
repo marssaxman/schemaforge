@@ -23,6 +23,7 @@ pub struct Declaration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclKind {
     Record(Vec<Spanned<Field>>),
+    Opaque,
     Table(VectorLayout),
     Proc {
         transactional: bool,

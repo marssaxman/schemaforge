@@ -143,6 +143,22 @@ fn type_checker_checks_assignments_and_projections() {
 }
 
 #[test]
+fn opaque_values_do_not_support_equality() {
+    for declaration in [
+        "query compare(a: Payload, b: Payload) -> bool { a == b }",
+        "table Entry { stored: Wrapped, unique (stored) }",
+    ] {
+        let source = format!(
+            "dialect 1; schema test; opaque Payload; type Wrapped = {{ data: Payload }}; {declaration}"
+        );
+        let ast = parse(&source);
+        let bound = bind(&collect(&ast).unwrap()).unwrap();
+        let error = check_types(&bound).unwrap_err();
+        assert_eq!(error.message, "opaque values do not support equality");
+    }
+}
+
+#[test]
 fn effect_checker_rejects_a_well_typed_mutation_in_a_query() {
     let source = r#"dialect 1;
 schema test;

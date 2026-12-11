@@ -22,6 +22,7 @@ fn declaration(
         schema::DeclKind::Record(fields) => {
             ir::DeclKind::Record(fields.clone())
         }
+        schema::DeclKind::Opaque => ir::DeclKind::Opaque,
         schema::DeclKind::Table(fields) => ir::DeclKind::Table(fields.clone()),
         schema::DeclKind::Proc {
             parameters,

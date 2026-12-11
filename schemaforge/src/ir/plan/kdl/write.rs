@@ -33,6 +33,7 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
             children.extend(fields.iter().map(field));
             "record"
         }
+        DeclKind::Opaque => "opaque",
         DeclKind::Table(layout) => {
             children.push(node("vector", layout.slots.iter().map(field)));
             children.extend(

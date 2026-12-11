@@ -112,9 +112,7 @@ impl Binder<'_, '_> {
                     body: value,
                 }
             }
-            ast::DeclKind::Opaque(_) => {
-                return Err(unsupported("opaque declarations", &decl.span))
-            }
+            ast::DeclKind::Opaque(_) => DeclKind::Opaque,
         };
         Ok(with_span(
             decl,
@@ -217,6 +215,7 @@ impl Binder<'_, '_> {
                     let symbol = self.symbol(name)?;
                     match &symbol.decl.value {
                         ast::DeclKind::Type { .. } => Type::Named(symbol.id),
+                        ast::DeclKind::Opaque(_) => Type::Opaque(symbol.id),
                         ast::DeclKind::Table { .. } => Type::Row(symbol.id),
                         _ => {
                             return Err(Diagnostic::new(
