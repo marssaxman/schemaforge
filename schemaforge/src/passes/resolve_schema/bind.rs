@@ -299,6 +299,7 @@ impl Binder<'_, '_> {
                     target.value.binding.as_ref(),
                     selection,
                     scope,
+                    false,
                 )?;
                 let fields = self.assignments(table, assignments, scope)?;
                 scope.locals.truncate(outer);
@@ -316,12 +317,51 @@ impl Binder<'_, '_> {
                     target.value.binding.as_ref(),
                     selection,
                     scope,
+                    false,
                 )?;
                 scope.locals.truncate(outer);
                 Statement::Delete(rows)
             }
             ast::StmtKind::Insert(insert) => {
                 Statement::Insert(self.insert(insert, scope)?)
+            }
+            ast::StmtKind::BulkInsert {
+                table: table_name,
+                from,
+                record,
+            } => {
+                let table = self.table(table_name)?;
+                let from = &from.value;
+                if from.selection != ast::Selection::default() {
+                    return Err(unsupported(
+                        "bulk insert selection modifiers",
+                        &stmt.span,
+                    ));
+                }
+                let source = self.expression(&from.source, scope)?;
+                let outer = scope.locals.len();
+                let binding = from.binding.as_ref().map(|name| {
+                    let ast::ExprKind::Name(source_name) = &from.source.value else {
+                        return Err(unsupported("bulk insert aliases on non-local sources", &from.source.span));
+                    };
+                    let local = self.local(scope, source_name)?;
+                    let Some(Type::Seq(element)) = local.ty.as_ref().map(|ty| &ty.value) else {
+                        return Err(Diagnostic::new("expected a sequence with a declared element type", &from.source.span));
+                    };
+                    let ty = Spanned::new(*element.clone());
+                    let id = self.bind_local(scope, name, Some(ty.clone()))?;
+                    Ok(with_span(name, Binding { id, name: name.clone(), ty }))
+                }).transpose()?;
+                let insert = Insert {
+                    table: with_span(table_name, table.id),
+                    fields: self.assignments(table, &record.value, scope)?,
+                };
+                scope.locals.truncate(outer);
+                Statement::BulkInsert(BulkInsert {
+                    source,
+                    binding,
+                    insert,
+                })
             }
             ast::StmtKind::Return(value) => Statement::Return(
                 value
@@ -396,6 +436,9 @@ impl Binder<'_, '_> {
                     self.expression(operand, scope)?,
                 )))
             }
+            ast::ExprKind::Exists(value) => ExprKind::Compute(Compute::Exists(
+                Box::new(self.expression(value, scope)?),
+            )),
             ast::ExprKind::Binary {
                 operator,
                 left,
@@ -423,8 +466,10 @@ impl Binder<'_, '_> {
                 ExprKind::Compute(match operator.value {
                     ast::BinaryOp::Eq => Compute::Equal(left, right),
                     ast::BinaryOp::Gt => Compute::Greater(left, right),
+                    ast::BinaryOp::Le => Compute::LessEqual(left, right),
                     ast::BinaryOp::Subtract => Compute::Subtract(left, right),
                     ast::BinaryOp::Or => Compute::Or(left, right),
+                    ast::BinaryOp::And => Compute::And(left, right),
                     _ => {
                         return Err(unsupported(
                             "this binary operator",
@@ -511,17 +556,49 @@ impl Binder<'_, '_> {
             ));
         };
         let outer = scope.locals.len();
+        let uses_first = matches!(&pipeline.terminal.value, ast::TerminalKind::Select { mode: Some(mode), .. } if mode.value == ast::SelectMode::First);
         let rows = self.rows(
             &pipeline.from,
             table,
             from.binding.as_ref(),
             &from.selection,
             scope,
+            uses_first,
         )?;
         let kind = match &pipeline.terminal.value {
             ast::TerminalKind::Select { mode, value } => {
+                let mut first = None;
                 let maybe_one = match mode {
                     None => None,
+                    Some(mode) if mode.value == ast::SelectMode::First => {
+                        let Some([key]) = from
+                            .selection
+                            .order_by
+                            .as_ref()
+                            .map(|order| order.value.as_slice())
+                        else {
+                            return Err(unsupported(
+                                "first without exactly one sort key",
+                                &mode.span,
+                            ));
+                        };
+                        let descending =
+                            key.value.direction.as_ref().is_some_and(
+                                |direction| {
+                                    direction.value == ast::SortDirection::Desc
+                                },
+                            );
+                        first = Some(with_span(
+                            key,
+                            OrderKey {
+                                value: Box::new(
+                                    self.expression(&key.value.value, scope)?,
+                                ),
+                                descending,
+                            },
+                        ));
+                        None
+                    }
                     Some(mode)
                         if mode.value
                             == ast::SelectMode::Cardinality(
@@ -541,6 +618,7 @@ impl Binder<'_, '_> {
                     source: rows.source,
                     filter: rows.filter,
                     maybe_one,
+                    first,
                     projection: Box::new(self.expression(value, scope)?),
                     terminal_span: pipeline.terminal.span.clone(),
                 }
@@ -564,8 +642,11 @@ impl Binder<'_, '_> {
         alias: Option<&Name>,
         selection: &ast::Selection,
         scope: &mut Scope,
+        allow_order: bool,
     ) -> Result<Rows<Expr<()>>, Diagnostic> {
-        if selection.order_by.is_some() || selection.limit.is_some() {
+        if (selection.order_by.is_some() && !allow_order)
+            || selection.limit.is_some()
+        {
             return Err(unsupported("order by and limit", &span.span));
         }
         let table = with_span(table, self.table(table)?.id);
@@ -788,16 +869,26 @@ fn fold_binary_literals(
     right: &Literal,
     span: &Option<Range<usize>>,
 ) -> Result<Option<Literal>, Diagnostic> {
-    if let (ast::BinaryOp::Gt, Literal::Text(a), Literal::Text(b)) =
+    if let (ast::BinaryOp::And, Literal::Bool(a), Literal::Bool(b)) =
         (operator, left, right)
     {
-        return Ok(Some(Literal::Bool(a > b)));
+        return Ok(Some(Literal::Bool(*a && *b)));
+    }
+    if let (operator, Literal::Text(a), Literal::Text(b)) =
+        (operator, left, right)
+    {
+        return Ok(match operator {
+            ast::BinaryOp::Gt => Some(Literal::Bool(a > b)),
+            ast::BinaryOp::Le => Some(Literal::Bool(a <= b)),
+            _ => None,
+        });
     }
     let Some((a, b)) = left.integer_value().zip(right.integer_value()) else {
         return Ok(None);
     };
     match operator {
         ast::BinaryOp::Gt => Ok(Some(Literal::Bool(a > b))),
+        ast::BinaryOp::Le => Ok(Some(Literal::Bool(a <= b))),
         ast::BinaryOp::Subtract => {
             Literal::from_integer(a - b).map(Some).ok_or_else(|| {
                 Diagnostic::new(

@@ -9,27 +9,13 @@ use schemaforge::ir::{ast, logical, plan, schema};
 
 #[test]
 fn people_compiler_passes_match_goldens() {
-    assert_pass_chain(&fixture("people"));
+    assert_pass_chain(&fixture("people").join("people_demo.schemaforge"));
 }
 
 #[test]
 fn cataclysm_edit_round_trips_through_the_public_passes() {
-    let path = fixture("cataclysm").join("schema.schemaforge");
-    let ast =
-        parse_ast_for_path(&path, read(&path)).expect("parse Cataclysm source");
-    let schema = pass_stdout("resolve-schema", &ast::print_kdl(&ast));
-    let parsed =
-        schema::parse_kdl(&schema).expect("decode Cataclysm schema IR");
-    assert_eq!(schema::print_kdl(&parsed), schema);
-    let logical = pass_stdout("lower-logical", &schema);
-    let parsed =
-        logical::parse_kdl(&logical).expect("decode Cataclysm logical IR");
-    assert_eq!(logical::print_kdl(&parsed), logical);
-    let physical = pass_stdout("plan-scan", &logical);
     let mut parsed =
-        plan::parse_kdl(&physical).expect("decode Cataclysm physical plan");
-    assert_eq!(plan::print_kdl(&parsed), physical);
-
+        round_trip(&fixture("cataclysm").join("creature_tracker.schemaforge"));
     let swap = parsed
         .declarations
         .iter_mut()
@@ -47,14 +33,36 @@ fn cataclysm_edit_round_trips_through_the_public_passes() {
         .contains("editing proc requires a transaction"));
 }
 
-fn assert_pass_chain(fixture: &Path) {
-    let mut input = read(&fixture.join("schema.ast.kdl"));
-    for (pass, golden) in [
-        ("resolve-schema", "schema.ir.kdl"),
-        ("lower-logical", "schema.logical.kdl"),
-        ("plan-scan", "schema.plan.kdl"),
+#[test]
+fn codespan_lookup_round_trips_through_the_public_passes() {
+    round_trip(&fixture("codespan").join("source_lines.schemaforge"));
+}
+
+fn round_trip(path: &Path) -> plan::PlanIr {
+    let ast =
+        parse_ast_for_path(path, read(path)).expect("parse fixture source");
+    let schema = pass_stdout("resolve-schema", &ast::print_kdl(&ast));
+    let parsed = schema::parse_kdl(&schema).expect("decode fixture schema IR");
+    assert_eq!(schema::print_kdl(&parsed), schema);
+    let logical = pass_stdout("lower-logical", &schema);
+    let parsed =
+        logical::parse_kdl(&logical).expect("decode fixture logical IR");
+    assert_eq!(logical::print_kdl(&parsed), logical);
+    let physical = pass_stdout("plan-scan", &logical);
+    let parsed =
+        plan::parse_kdl(&physical).expect("decode fixture physical plan");
+    assert_eq!(plan::print_kdl(&parsed), physical);
+    parsed
+}
+
+fn assert_pass_chain(source: &Path) {
+    let mut input = read(&source.with_extension("ast.kdl"));
+    for (pass, extension) in [
+        ("resolve-schema", "ir.kdl"),
+        ("lower-logical", "logical.kdl"),
+        ("plan-scan", "plan.kdl"),
     ] {
-        let path = fixture.join(golden);
+        let path = source.with_extension(extension);
         let output = pass_stdout(pass, &input);
         assert_eq!(
             output,
@@ -68,7 +76,7 @@ fn assert_pass_chain(fixture: &Path) {
 
 #[test]
 fn people_pass_chain_preserves_spans_in_output_and_diagnostics() {
-    let path = fixture("people").join("schema.schemaforge");
+    let path = fixture("people").join("people_demo.schemaforge");
     let source = read(&path);
     let ast = parse_ast_for_path(&path, &source).expect("parse People source");
     let schema = pass_stdout("resolve-schema", &ast::print_kdl(&ast));

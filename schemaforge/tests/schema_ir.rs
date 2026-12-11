@@ -9,13 +9,13 @@ use schemaforge::passes::resolve_schema::{
 use schemaforge::registry::find_pass;
 
 const PEOPLE: &str = include_str!(
-    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.schemaforge"
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.schemaforge"
 );
 const PEOPLE_AST: &str = include_str!(
-    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.ast.kdl"
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.ast.kdl"
 );
 const PEOPLE_IR: &str = include_str!(
-    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.ir.kdl"
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.ir.kdl"
 );
 
 fn parse(source: &str) -> ast::Document {

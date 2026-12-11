@@ -1,0 +1,61 @@
+// Line lookup slice of examples/codespan.schemaforge.
+dialect 1;
+schema source_lines;
+
+type LineStart = { ordinal: i64, start: i64 };
+type ByteRange = { start: i64, end: i64 };
+
+table File {
+  identity id,
+  name: text,
+  byte_length: i64,
+}
+
+table Line {
+  file: ref<File>,
+  ordinal: i64,
+  start: i64,
+  unique (file, ordinal),
+  unique (file, start),
+}
+
+proc add_file(name: text, byte_length: i64, starts: seq<LineStart>) -> ref<File> {
+  let file = insert File { name = name, byte_length = byte_length };
+  insert Line
+    from line in starts
+    values { file = file, ordinal = line.ordinal, start = line.start };
+  return file;
+}
+
+query line_index(file: ref<File>, byte: i64) -> optional<i64> {
+  from line in Line
+  where line.file == file and line.start <= byte
+  order by line.start desc
+  select first line.ordinal
+}
+
+query next_line_start(file: ref<File>, ordinal: i64) -> optional<i64> {
+  from line in Line
+  where line.file == file and line.ordinal > ordinal
+  order by line.ordinal
+  select first line.start
+}
+
+query file_length(id: ref<File>) -> optional<i64> {
+  from file in File
+  where file.id == id
+  select maybe_one file.byte_length
+}
+
+query range_end(file: ref<File>, next: optional<i64>) -> i64 {
+  if exists next then require next else require file_length(file)
+}
+
+query line_range(file: ref<File>, ordinal: i64) -> optional<ByteRange> {
+  from line in Line
+  where line.file == file and line.ordinal == ordinal
+  select maybe_one ByteRange({
+    start = line.start,
+    end = range_end(file, next_line_start(file, ordinal)),
+  })
+}

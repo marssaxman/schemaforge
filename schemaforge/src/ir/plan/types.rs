@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
-    Binding, Compute, DeclId, Field, FieldId, Let, Literal, LocalId, Rows,
-    Type, Unique,
+    Binding, BulkInsert, Compute, DeclId, Field, FieldId, Let, Literal,
+    LocalId, OrderKey, Rows, Type, Unique,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,15 +47,24 @@ pub struct VectorLayout {
     pub unique: Vec<Unique<Slot>>,
 }
 
+impl VectorLayout {
+    pub(crate) fn transactional_append(&self) -> bool {
+        !self.unique.is_empty()
+            || self.slots.iter().any(|field| field.value.identity)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
     Let(Let<ValueOp>),
+    LetInsert(Let<Spanned<Append>>),
     Update {
         rows: Rows<ValueOp>,
         inputs: Vec<Spanned<SlotValue>>,
     },
     Delete(Rows<ValueOp>),
     Append(Append),
+    BulkInsert(BulkInsert<ValueOp, Append>),
     Return(Option<ValueOp>),
 }
 
@@ -113,6 +122,7 @@ pub struct Projection {
     pub binding: Option<Spanned<Binding>>,
     pub filter: Option<Box<ValueOp>>,
     pub maybe_one: Option<Spanned<()>>,
+    pub first: Option<Spanned<OrderKey<ValueOp>>>,
     pub value: ValueOp,
 }
 
@@ -122,21 +132,23 @@ pub struct FieldValue {
     pub value: ValueOp,
 }
 
-/// A single unconstrained append evaluates all inputs before its only write.
-/// Other editing procs need an isolated candidate store until they succeed.
+/// A single append to an identity-free, unconstrained table can validate its
+/// inputs before its only write. Other editing procs use a candidate store.
 pub(crate) fn requires_transaction(
     statements: &[Spanned<Statement>],
-    constrained: impl Fn(DeclId) -> bool,
+    transactional_append: impl Fn(DeclId) -> bool,
 ) -> bool {
     if let [statement] = statements {
         if let Statement::Append(append) = &statement.value {
-            return constrained(append.table.value);
+            return transactional_append(append.table.value);
         }
     }
     statements.iter().any(|stmt| {
         matches!(
             stmt.value,
             Statement::Append(_)
+                | Statement::LetInsert(_)
+                | Statement::BulkInsert(_)
                 | Statement::Update { .. }
                 | Statement::Delete(_)
         )

@@ -143,12 +143,28 @@ pub struct Rows<V> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderKey<V> {
+    pub value: Box<V>,
+    pub descending: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BulkInsert<V, I> {
+    pub source: V,
+    pub binding: Option<Spanned<Binding>>,
+    pub insert: I,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Compute<V> {
     Equal(Box<V>, Box<V>),
     Greater(Box<V>, Box<V>),
+    LessEqual(Box<V>, Box<V>),
     Subtract(Box<V>, Box<V>),
     Or(Box<V>, Box<V>),
+    And(Box<V>, Box<V>),
     If(Box<V>, Box<V>, Box<V>),
+    Exists(Box<V>),
     Require(Box<V>),
     QueryCall {
         query: Spanned<DeclId>,
@@ -168,16 +184,23 @@ impl<V> Compute<V> {
             Self::Greater(a, b) => {
                 Compute::Greater(Box::new(map(a)?), Box::new(map(b)?))
             }
+            Self::LessEqual(a, b) => {
+                Compute::LessEqual(Box::new(map(a)?), Box::new(map(b)?))
+            }
             Self::Subtract(a, b) => {
                 Compute::Subtract(Box::new(map(a)?), Box::new(map(b)?))
             }
             Self::Or(a, b) => Compute::Or(Box::new(map(a)?), Box::new(map(b)?)),
+            Self::And(a, b) => {
+                Compute::And(Box::new(map(a)?), Box::new(map(b)?))
+            }
             Self::If(a, b, c) => Compute::If(
                 Box::new(map(a)?),
                 Box::new(map(b)?),
                 Box::new(map(c)?),
             ),
             Self::Require(value) => Compute::Require(Box::new(map(value)?)),
+            Self::Exists(value) => Compute::Exists(Box::new(map(value)?)),
             Self::QueryCall { query, arguments } => Compute::QueryCall {
                 query: query.clone(),
                 arguments: arguments
@@ -192,10 +215,12 @@ impl<V> Compute<V> {
         match self {
             Self::Equal(a, b)
             | Self::Greater(a, b)
+            | Self::LessEqual(a, b)
             | Self::Subtract(a, b)
+            | Self::And(a, b)
             | Self::Or(a, b) => vec![a, b],
             Self::If(a, b, c) => vec![a, b, c],
-            Self::Require(value) => vec![value],
+            Self::Require(value) | Self::Exists(value) => vec![value],
             Self::QueryCall { arguments, .. } => arguments.iter().collect(),
         }
     }
@@ -205,6 +230,7 @@ impl<V> Compute<V> {
 pub enum Statement<T = Type> {
     Let(Let<Expr<T>>),
     Insert(Insert<T>),
+    BulkInsert(BulkInsert<Expr<T>, Insert<T>>),
     Update {
         rows: Rows<Expr<T>>,
         fields: Vec<Spanned<Assignment<T>>>,
@@ -238,6 +264,7 @@ pub enum ExprKind<T = Type> {
         source: Box<Spanned<Scan>>,
         filter: Option<Box<Expr<T>>>,
         maybe_one: Option<Spanned<()>>,
+        first: Option<Spanned<OrderKey<Expr<T>>>>,
         projection: Box<Expr<T>>,
         terminal_span: Option<Range<usize>>,
     },

@@ -35,6 +35,10 @@ pub fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
                         Statement::Insert(insert) => {
                             fields(&insert.fields, Context::ReadOnly)?
                         }
+                        Statement::BulkInsert(bulk) => {
+                            expression(&bulk.source, Context::ReadOnly)?;
+                            fields(&bulk.insert.fields, Context::ReadOnly)?;
+                        }
                         Statement::Return(Some(value)) => {
                             expression(value, Context::Mutable)?
                         }
@@ -79,10 +83,16 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
             Ok(())
         }
         ExprKind::Select {
-            filter, projection, ..
+            filter,
+            first,
+            projection,
+            ..
         } => {
             if let Some(filter) = filter {
                 expression(filter, Context::ReadOnly)?;
+            }
+            if let Some(key) = first {
+                expression(&key.value.value, Context::ReadOnly)?;
             }
             expression(projection, Context::ReadOnly)
         }

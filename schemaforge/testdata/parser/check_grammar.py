@@ -324,7 +324,7 @@ def regression_cases():
         if accepted == rejected:
             raise ValueError(f"{path.relative_to(ROOT)}: expected exactly one .ast.kdl or .err.txt")
         yield repository_case(path, accepted=accepted)
-    for path in sorted(SCENARIOS.glob("*/schema.schemaforge")):
+    for path in sorted(SCENARIOS.glob("*/*.schemaforge")):
         yield repository_case(path)
 
 

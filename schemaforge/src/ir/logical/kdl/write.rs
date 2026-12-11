@@ -9,6 +9,7 @@ use crate::ir::schema::kdl::write::{
     write_filter, write_let, write_literal, write_rows, write_selector,
     write_table,
 };
+use crate::ir::schema::kdl::write::{write_bulk_source, write_first};
 
 use super::super::types::*;
 
@@ -67,6 +68,10 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
 fn statement(stmt: &Spanned<Statement>) -> KdlNode {
     let statement = match &stmt.value {
         Statement::Insert(insert) => node("insert", insert_children(insert)),
+        Statement::BulkInsert(bulk) => node(
+            "bulk-insert",
+            write_bulk_source(bulk, value).chain(insert_children(&bulk.insert)),
+        ),
         Statement::Let(binding) => write_let(binding, value),
         Statement::Update { rows, fields } => node(
             "update",
@@ -131,6 +136,10 @@ fn value(op: &ValueOp) -> KdlNode {
             children.push(stream(input));
             KdlNode::new("select-maybe-one")
         }
+        ValueKind::First(input) => {
+            children.push(stream(input));
+            KdlNode::new("select-first")
+        }
         ValueKind::Collect(input) => {
             children.push(stream(input));
             KdlNode::new("collect")
@@ -150,12 +159,14 @@ fn stream(op: &Spanned<Stream>) -> KdlNode {
             input,
             binding: alias,
             filter,
+            first,
             value: output,
         } => node(
             "project",
             once(stream(input))
                 .chain(alias.iter().map(binding))
                 .chain(write_filter(filter, value))
+                .chain(first.iter().map(|key| write_first(key, value)))
                 .chain(once(value(output))),
         ),
     };

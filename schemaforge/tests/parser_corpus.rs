@@ -27,7 +27,8 @@ fn validate_parser_corpus() {
 fn people_schema_matches_its_ast_golden() {
     let people = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../schemaforge-cli/tests/fixtures/end-to-end/people");
-    let fixtures = load_fixtures(&people, &["schema.schemaforge"]).unwrap();
+    let fixtures =
+        load_fixtures(&people, &["people_demo.schemaforge"]).unwrap();
     compare_fixtures(&fixtures, parse_source_fixture)
         .unwrap_or_else(|error| panic!("{error}"));
 }

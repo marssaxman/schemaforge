@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
-    Binding, Compute, DeclId, Field, FieldId, Let, Literal, LocalId, Rows,
-    Table, Type,
+    Binding, BulkInsert, Compute, DeclId, Field, FieldId, Let, Literal,
+    LocalId, OrderKey, Rows, Table, Type,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +45,7 @@ pub enum Statement {
     },
     Delete(Rows<ValueOp>),
     Insert(Insert),
+    BulkInsert(BulkInsert<ValueOp, Insert>),
     Return(Option<ValueOp>),
 }
 
@@ -70,6 +71,7 @@ pub enum ValueKind {
         input: Box<Spanned<Stream>>,
         selector: Spanned<()>,
     },
+    First(Box<Spanned<Stream>>),
     Construct {
         record: Spanned<DeclId>,
         fields: Vec<Spanned<FieldValue>>,
@@ -87,6 +89,7 @@ pub enum Stream {
         input: Box<Spanned<Stream>>,
         binding: Option<Spanned<Binding>>,
         filter: Option<Box<ValueOp>>,
+        first: Option<Spanned<OrderKey<ValueOp>>>,
         value: Box<ValueOp>,
     },
 }

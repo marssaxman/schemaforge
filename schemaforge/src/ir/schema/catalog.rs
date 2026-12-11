@@ -247,6 +247,38 @@ impl<'a> Catalog<'a> {
         }
     }
 
+    pub fn ordering_type(
+        &self,
+        ty: &Type,
+        span: &Span,
+    ) -> Result<(), Diagnostic> {
+        use super::Scalar;
+        if matches!(ty, Type::Scalar(scalar) if *scalar == Scalar::Text || scalar.integer_range().is_some())
+        {
+            Ok(())
+        } else {
+            Err(Diagnostic::new("ordering requires integers or text", span))
+        }
+    }
+
+    pub fn sequence_binding(
+        &self,
+        ty: &Type,
+        span: &Span,
+        binding: Option<&Spanned<Binding>>,
+    ) -> Result<(), Diagnostic> {
+        let Type::Seq(element) = ty else {
+            return Err(Diagnostic::new(
+                "bulk insert source must be a sequence",
+                span,
+            ));
+        };
+        if let Some(binding) = binding {
+            self.expect_type(element, &binding.value.ty.value, &binding.span)?;
+        }
+        Ok(())
+    }
+
     pub fn check_unique(
         &self,
         fields: &[Spanned<Field>],

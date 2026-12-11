@@ -12,14 +12,16 @@ use schemaforge::Error;
 use std::path::Path;
 
 const PEOPLE: &str = include_str!(
-    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.schemaforge"
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.schemaforge"
 );
 
 #[test]
 fn people_parser_records_spans_for_declarations_and_pipeline_nodes() {
-    let tree =
-        frontend::parse_ast_for_path(Path::new("schema.schemaforge"), PEOPLE)
-            .expect("parse People through the source frontend");
+    let tree = frontend::parse_ast_for_path(
+        Path::new("people_demo.schemaforge"),
+        PEOPLE,
+    )
+    .expect("parse People through the source frontend");
     let [summary, table, insert, listing] =
         tree.schema.value.declarations.as_slice()
     else {

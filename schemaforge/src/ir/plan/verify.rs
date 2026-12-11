@@ -26,11 +26,11 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
             kind,
         }
     }))?;
-    let constrained = plan
+    let transactional_appends = plan
         .declarations
         .iter()
         .filter_map(|decl| match &decl.value.kind {
-            DeclKind::Table(layout) if !layout.unique.is_empty() => {
+            DeclKind::Table(layout) if layout.transactional_append() => {
                 Some(decl.value.id)
             }
             _ => None,
@@ -38,7 +38,7 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
         .collect();
     let verifier = Verifier {
         catalog,
-        constrained,
+        transactional_appends,
     };
     for decl in &plan.declarations {
         verifier.declaration(&decl.value.kind)?;
@@ -48,7 +48,7 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
 
 struct Verifier<'a> {
     catalog: Catalog<'a>,
-    constrained: HashSet<DeclId>,
+    transactional_appends: HashSet<DeclId>,
 }
 
 #[derive(Default)]
@@ -62,14 +62,6 @@ impl Verifier<'_> {
         match kind {
             DeclKind::Record(_) => Ok(()),
             DeclKind::Table(layout) => {
-                if let Some(field) =
-                    layout.slots.iter().find(|field| field.value.identity)
-                {
-                    return Err(Diagnostic::new(
-                        "the vector layout does not support table identities",
-                        &field.value.name.span,
-                    ));
-                }
                 for clause in &layout.unique {
                     if clause.value.is_empty() {
                         return Err(Diagnostic::new(
@@ -102,7 +94,7 @@ impl Verifier<'_> {
             } => {
                 if !transactional
                     && requires_transaction(&body.value, |id| {
-                        self.constrained.contains(&id)
+                        self.transactional_appends.contains(&id)
                     })
                 {
                     return Err(Diagnostic::new(
@@ -137,6 +129,27 @@ impl Verifier<'_> {
                                 span: statement.span.clone(),
                             })?;
                         }
+                        Statement::LetInsert(local) => {
+                            let append = &local.value.value;
+                            self.append(append, &mut scope)?;
+                            let ty = Type::Ref(append.table.value);
+                            self.catalog.valid_type(&ty, &append.table.span)?;
+                            if let Some(annotation) = &local.annotation {
+                                self.catalog.expect_type(
+                                    &annotation.value,
+                                    &ty,
+                                    &annotation.span,
+                                )?;
+                            }
+                            scope.bind(&Spanned {
+                                value: Binding {
+                                    id: local.id,
+                                    name: local.name.clone(),
+                                    ty: Spanned::new(ty),
+                                },
+                                span: statement.span.clone(),
+                            })?;
+                        }
                         Statement::Update { rows, inputs } => {
                             let table = &rows.source.value.table;
                             self.enter_rows(&rows.source, &mut scope)?;
@@ -145,12 +158,31 @@ impl Verifier<'_> {
                             scope.leave_row(rows.source.value.binding.as_ref());
                         }
                         Statement::Delete(rows) => {
+                            let table = &rows.source.value.table;
+                            let fields =
+                                self.catalog.table(table.value, &table.span)?;
+                            if fields.iter().any(|field| field.value.identity) {
+                                return Err(Diagnostic::new("deleting identity-bearing rows requires reference integrity checks", &statement.span));
+                            }
                             self.enter_rows(&rows.source, &mut scope)?;
                             self.filter(&rows.filter, &mut scope)?;
                             scope.leave_row(rows.source.value.binding.as_ref());
                         }
                         Statement::Append(append) => {
                             self.append(append, &mut scope)?
+                        }
+                        Statement::BulkInsert(bulk) => {
+                            self.value(&bulk.source, &mut scope)?;
+                            self.catalog.sequence_binding(
+                                &bulk.source.value.ty,
+                                &bulk.source.span,
+                                bulk.binding.as_ref(),
+                            )?;
+                            if let Some(binding) = &bulk.binding {
+                                scope.bind(binding)?;
+                            }
+                            self.append(&bulk.insert, &mut scope)?;
+                            scope.leave_row(bulk.binding.as_ref());
                         }
                         Statement::Return(value) => {
                             returned = true;
@@ -236,6 +268,12 @@ impl Verifier<'_> {
         for input in inputs {
             let slot = &input.value.slot;
             let field = field_at_slot(fields, slot)?;
+            if field.identity {
+                return Err(Diagnostic::new(
+                    "cannot write a generated identity",
+                    &slot.span,
+                ));
+            }
             if let Some(previous) = seen.insert(slot.value, &slot.span) {
                 return Err(Diagnostic::new(
                     "duplicate append slot",
@@ -245,7 +283,10 @@ impl Verifier<'_> {
             }
             self.result(&input.value.value, &field.ty, scope)?;
         }
-        if complete && seen.len() != fields.len() {
+        if complete
+            && seen.len()
+                != fields.iter().filter(|field| !field.value.identity).count()
+        {
             return Err(Diagnostic::new(
                 "append must supply every layout slot",
                 &table.span,
@@ -404,13 +445,28 @@ impl Verifier<'_> {
                     scope.bind(binding)?;
                 }
                 self.filter(&projection.value.filter, scope)?;
+                if let Some(key) = &projection.value.first {
+                    if projection.value.maybe_one.is_some() {
+                        return Err(Diagnostic::new(
+                            "scan cannot combine first and maybe-one",
+                            &key.span,
+                        ));
+                    }
+                    self.value(&key.value.value, scope)?;
+                    self.catalog.ordering_type(
+                        &key.value.value.value.ty,
+                        &key.value.value.span,
+                    )?;
+                }
                 self.value(&projection.value.value, scope)?;
                 if let Some(binding) = &projection.value.binding {
                     scope.bindings.remove(&binding.value.id);
                 }
                 let element = projection.value.value.value.ty.clone();
                 let element = Box::new(element);
-                let expected = if projection.value.maybe_one.is_some() {
+                let expected = if projection.value.maybe_one.is_some()
+                    || projection.value.first.is_some()
+                {
                     Type::Optional(element)
                 } else {
                     Type::Seq(element)

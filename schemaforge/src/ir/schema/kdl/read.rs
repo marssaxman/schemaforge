@@ -153,6 +153,9 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         },
         "delete" => Statement::Delete(read_rows(&mut node, expression)?),
         "insert" => Statement::Insert(insert(&mut node)?),
+        "bulk-insert" => {
+            Statement::BulkInsert(read_bulk(&mut node, expression, insert)?)
+        }
         "return" => {
             let result = if node.has_children() {
                 Some(node.child(expression)?)
@@ -206,11 +209,14 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
             let source = Box::new(node.child(scan)?);
             let filter = read_filter(&mut node, expression)?;
             let maybe_one = node.optional("maybe-one", read_selector)?;
+            let first =
+                node.optional("first", |raw| read_first(raw, expression))?;
             let projection = node.child(projection)?;
             ExprKind::Select {
                 source,
                 filter,
                 maybe_one,
+                first,
                 projection: Box::new(projection.value),
                 terminal_span: projection.span,
             }
@@ -284,6 +290,32 @@ pub(in crate::ir) fn read_filter<V>(
         .map(|value| value.map(Box::new))
 }
 
+pub(in crate::ir) fn read_first<V>(
+    raw: &KdlNode,
+    read: impl FnOnce(&KdlNode) -> Result<V, Error>,
+) -> Result<Spanned<OrderKey<V>>, Error> {
+    let mut node = Node::named(raw, "first")?;
+    let descending = match node.string()? {
+        "asc" => false,
+        "desc" => true,
+        _ => return Err(node.error("expected asc or desc")),
+    };
+    let value = Box::new(node.child(read)?);
+    node.finish(OrderKey { value, descending })
+}
+
+pub(in crate::ir) fn read_bulk<V, I>(
+    node: &mut Node,
+    read_value: impl FnOnce(&KdlNode) -> Result<V, Error>,
+    read_insert: impl FnOnce(&mut Node) -> Result<I, Error>,
+) -> Result<BulkInsert<V, I>, Error> {
+    Ok(BulkInsert {
+        source: node.child(|raw| wrapper(raw, "source", read_value))?,
+        binding: node.optional("binding", binding)?,
+        insert: read_insert(node)?,
+    })
+}
+
 pub(in crate::ir) fn read_rows<V>(
     node: &mut Node,
     read: impl FnOnce(&KdlNode) -> Result<V, Error>,
@@ -313,11 +345,19 @@ pub(in crate::ir) fn read_compute<V>(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
         ),
+        "less-equal" => Compute::LessEqual(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
         "subtract" => Compute::Subtract(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
         ),
         "or" => Compute::Or(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "and" => Compute::And(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
         ),
@@ -327,6 +367,7 @@ pub(in crate::ir) fn read_compute<V>(
             Box::new(node.child(&read)?),
         ),
         "require" => Compute::Require(Box::new(node.child(read)?)),
+        "exists" => Compute::Exists(Box::new(node.child(read)?)),
         "query-call" => Compute::QueryCall {
             query: node.child(|raw| reference(raw, "query", DeclId))?,
             arguments: node.children(read)?,

@@ -70,6 +70,13 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
         schema::Statement::Insert(input) => {
             ir::Statement::Insert(insert(input))
         }
+        schema::Statement::BulkInsert(bulk) => {
+            ir::Statement::BulkInsert(schema::BulkInsert {
+                source: value(&bulk.source),
+                binding: bulk.binding.clone(),
+                insert: insert(&bulk.insert),
+            })
+        }
         schema::Statement::Return(input) => {
             ir::Statement::Return(input.as_ref().map(value))
         }
@@ -103,6 +110,7 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
             source,
             filter,
             maybe_one,
+            first,
             projection,
             terminal_span,
         } => {
@@ -117,6 +125,15 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                     input: Box::new(scan),
                     binding: source.value.binding.clone(),
                     filter: filter.as_ref().map(|item| Box::new(value(item))),
+                    first: first.as_ref().map(|key| {
+                        with_span(
+                            key,
+                            schema::OrderKey {
+                                value: Box::new(value(&key.value.value)),
+                                descending: key.value.descending,
+                            },
+                        )
+                    }),
                     value: Box::new(value(projection)),
                 },
                 span: terminal_span.clone(),
@@ -126,6 +143,8 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                     input: Box::new(project),
                     selector: selector.clone(),
                 }
+            } else if first.is_some() {
+                ir::ValueKind::First(Box::new(project))
             } else {
                 ir::ValueKind::Collect(Box::new(project))
             }

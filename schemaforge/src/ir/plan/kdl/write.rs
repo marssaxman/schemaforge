@@ -9,6 +9,7 @@ use crate::ir::schema::kdl::write::{
     write_filter, write_let, write_literal, write_rows, write_selector,
     write_unique,
 };
+use crate::ir::schema::kdl::write::{write_bulk_source, write_first};
 
 use super::super::types::*;
 
@@ -78,12 +79,22 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
 
 fn statement(stmt: &Spanned<Statement>) -> KdlNode {
     let statement = match &stmt.value {
-        Statement::Append(append) => node(
-            "append",
-            once(table(&append.table))
-                .chain(append.inputs.iter().map(slot_value)),
+        Statement::Append(append) => node("append", append_children(append)),
+        Statement::BulkInsert(bulk) => node(
+            "bulk-insert",
+            write_bulk_source(bulk, value).chain(append_children(&bulk.insert)),
         ),
         Statement::Let(binding) => write_let(binding, value),
+        Statement::LetInsert(binding) => {
+            let mut result = write_let(binding, |append| {
+                with_span(
+                    node("append", append_children(&append.value)),
+                    append.span.as_ref(),
+                )
+            });
+            result.set_name("let-insert");
+            result
+        }
         Statement::Update { rows, inputs } => node(
             "update",
             write_rows(rows, value).chain(inputs.iter().map(slot_value)),
@@ -92,6 +103,10 @@ fn statement(stmt: &Spanned<Statement>) -> KdlNode {
         Statement::Return(result) => node("return", result.iter().map(value)),
     };
     with_span(statement, stmt.span.as_ref())
+}
+
+fn append_children(append: &Append) -> impl Iterator<Item = KdlNode> + '_ {
+    once(table(&append.table)).chain(append.inputs.iter().map(slot_value))
 }
 
 fn slot(value: &Spanned<Slot>) -> KdlNode {
@@ -183,6 +198,7 @@ fn projection(body: &Spanned<Projection>) -> KdlNode {
         .map(binding)
         .chain(write_filter(&body.value.filter, value))
         .chain(body.value.maybe_one.iter().map(write_selector))
+        .chain(body.value.first.iter().map(|key| write_first(key, value)))
         .chain(once(value(&body.value.value)));
     with_span(node("projection", children), body.span.as_ref())
 }

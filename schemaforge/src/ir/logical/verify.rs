@@ -122,6 +122,23 @@ impl Verifier<'_> {
                         Statement::Insert(insert) => {
                             self.insert(insert, &mut scope)?;
                         }
+                        Statement::BulkInsert(bulk) => {
+                            self.value(
+                                &bulk.source,
+                                &mut scope,
+                                Context::ReadOnly,
+                            )?;
+                            self.catalog.sequence_binding(
+                                &bulk.source.value.ty,
+                                &bulk.source.span,
+                                bulk.binding.as_ref(),
+                            )?;
+                            if let Some(binding) = &bulk.binding {
+                                scope.bind(binding)?;
+                            }
+                            self.insert(&bulk.insert, &mut scope)?;
+                            scope.leave_row(bulk.binding.as_ref());
+                        }
                         Statement::Return(value) => {
                             returns = true;
                             match (value, result) {
@@ -308,7 +325,15 @@ impl Verifier<'_> {
                 )
             }
             ValueKind::MaybeOne { input, .. } => {
-                let element = self.stream(input, scope)?;
+                let element = self.stream(input, scope, false)?;
+                self.catalog.expect_type(
+                    &Type::Optional(Box::new(element)),
+                    ty,
+                    &value.span,
+                )
+            }
+            ValueKind::First(input) => {
+                let element = self.stream(input, scope, true)?;
                 self.catalog.expect_type(
                     &Type::Optional(Box::new(element)),
                     ty,
@@ -316,7 +341,7 @@ impl Verifier<'_> {
                 )
             }
             ValueKind::Collect(stream) => {
-                let element = self.stream(stream, scope)?;
+                let element = self.stream(stream, scope, false)?;
                 self.catalog.expect_type(
                     &Type::Seq(Box::new(element)),
                     ty,
@@ -342,9 +367,16 @@ impl Verifier<'_> {
         &self,
         stream: &Spanned<Stream>,
         scope: &mut Scope,
+        ordered: bool,
     ) -> Result<Type, Diagnostic> {
         match &stream.value {
             Stream::Scan { table } => {
+                if ordered {
+                    return Err(Diagnostic::new(
+                        "first requires an ordered projection",
+                        &stream.span,
+                    ));
+                }
                 self.catalog.table(table.value, &table.span)?;
                 Ok(Type::Row(table.value))
             }
@@ -352,9 +384,10 @@ impl Verifier<'_> {
                 input,
                 binding,
                 filter,
+                first,
                 value,
             } => {
-                let element = self.stream(input, scope)?;
+                let element = self.stream(input, scope, false)?;
                 if let Some(binding) = binding {
                     self.catalog.expect_type(
                         &element,
@@ -364,6 +397,19 @@ impl Verifier<'_> {
                     scope.bind(binding)?;
                 }
                 self.filter(filter, scope)?;
+                if ordered != first.is_some() {
+                    return Err(Diagnostic::new(
+                        "an ordered projection requires first",
+                        &stream.span,
+                    ));
+                }
+                if let Some(key) = first {
+                    self.value(&key.value.value, scope, Context::ReadOnly)?;
+                    self.catalog.ordering_type(
+                        &key.value.value.value.ty,
+                        &key.value.value.span,
+                    )?;
+                }
                 self.value(value, scope, Context::ReadOnly)?;
                 if let Some(binding) = binding {
                     scope.visible.remove(&binding.value.id);

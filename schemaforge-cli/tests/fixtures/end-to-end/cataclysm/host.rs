@@ -1,6 +1,6 @@
 use schemaforge_generated_creature_tracker::{Db, Error, Square};
 
-const SOURCE: &str = include_str!("schema.schemaforge");
+const SOURCE: &str = include_str!("creature_tracker.schemaforge");
 
 #[test]
 fn swap_then_remove_compacts_the_roster() {

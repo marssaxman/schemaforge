@@ -7,6 +7,7 @@ use crate::ir::schema::kdl::read::{
     read_compute, read_filter, read_let, read_rows, read_selector, read_table,
     reference, result_type, table,
 };
+use crate::ir::schema::kdl::read::{read_bulk, read_first};
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
 use crate::Error;
 
@@ -63,6 +64,9 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
     let mut node = Node::new(raw)?;
     let stmt = match node.tag {
         "insert" => Statement::Insert(insert(&mut node)?),
+        "bulk-insert" => {
+            Statement::BulkInsert(read_bulk(&mut node, value, insert)?)
+        }
         "let" => Statement::Let(read_let(&mut node, value)?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, value)?,
@@ -119,6 +123,7 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
             input: Box::new(node.child(stream)?),
         },
         "collect" => ValueKind::Collect(Box::new(node.child(stream)?)),
+        "select-first" => ValueKind::First(Box::new(node.child(stream)?)),
         "insert" => ValueKind::Insert(insert(&mut node)?),
         "count" => ValueKind::Count(read_rows(&mut node, value)?),
         _ => ValueKind::Compute(read_compute(&mut node, value)?),
@@ -136,6 +141,7 @@ fn stream(raw: &KdlNode) -> Result<Spanned<Stream>, Error> {
             input: Box::new(node.child(stream)?),
             binding: node.optional("binding", binding)?,
             filter: read_filter(&mut node, value)?,
+            first: node.optional("first", |raw| read_first(raw, value))?,
             value: Box::new(node.child(value)?),
         },
         _ => return Err(node.error("unknown logical stream")),

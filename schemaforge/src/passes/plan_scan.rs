@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 
 use crate::ir::ast::Spanned;
-use crate::ir::schema::{DeclId, Diagnostic, FieldId, Let, Rows, Type};
+use crate::ir::schema::{
+    BulkInsert, DeclId, Diagnostic, FieldId, Let, OrderKey, Rows, Type,
+};
 use crate::ir::{logical, plan};
 
 pub fn run(input: &logical::LogicalIr) -> Result<plan::PlanIr, Diagnostic> {
@@ -77,7 +79,7 @@ impl Planner {
                 plan::DeclKind::Proc {
                     transactional: plan::requires_transaction(
                         &statements,
-                        |id| !self.layouts[&id].unique.is_empty(),
+                        |id| self.layouts[&id].transactional_append(),
                     ),
                     parameters: parameters.clone(),
                     result: result.clone(),
@@ -109,12 +111,24 @@ impl Planner {
         input: &Spanned<logical::Statement>,
     ) -> Result<Spanned<plan::Statement>, Diagnostic> {
         let stmt = match &input.value {
-            logical::Statement::Let(binding) => plan::Statement::Let(Let {
-                id: binding.id,
-                name: binding.name.clone(),
-                annotation: binding.annotation.clone(),
-                value: self.value(&binding.value)?,
-            }),
+            logical::Statement::Let(binding) => {
+                match &binding.value.value.kind {
+                    logical::ValueKind::Insert(insert) => {
+                        plan::Statement::LetInsert(Let {
+                            id: binding.id,
+                            name: binding.name.clone(),
+                            annotation: binding.annotation.clone(),
+                            value: at(&binding.value, self.append(insert)?),
+                        })
+                    }
+                    _ => plan::Statement::Let(Let {
+                        id: binding.id,
+                        name: binding.name.clone(),
+                        annotation: binding.annotation.clone(),
+                        value: self.value(&binding.value)?,
+                    }),
+                }
+            }
             logical::Statement::Update { rows, fields } => {
                 plan::Statement::Update {
                     rows: self.rows(rows)?,
@@ -126,9 +140,13 @@ impl Planner {
                 plan::Statement::Delete(self.rows(rows)?)
             }
             logical::Statement::Insert(insert) => {
-                plan::Statement::Append(plan::Append {
-                    table: insert.table.clone(),
-                    inputs: self.writes(insert.table.value, &insert.fields)?,
+                plan::Statement::Append(self.append(insert)?)
+            }
+            logical::Statement::BulkInsert(bulk) => {
+                plan::Statement::BulkInsert(BulkInsert {
+                    source: self.value(&bulk.source)?,
+                    binding: bulk.binding.clone(),
+                    insert: self.append(&bulk.insert)?,
                 })
             }
             logical::Statement::Return(value) => plan::Statement::Return(
@@ -136,6 +154,16 @@ impl Planner {
             ),
         };
         Ok(at(input, stmt))
+    }
+
+    fn append(
+        &self,
+        insert: &logical::Insert,
+    ) -> Result<plan::Append, Diagnostic> {
+        Ok(plan::Append {
+            table: insert.table.clone(),
+            inputs: self.writes(insert.table.value, &insert.fields)?,
+        })
     }
 
     fn value(
@@ -163,6 +191,7 @@ impl Planner {
             }
             logical::ValueKind::Collect(stream) => self.scan(stream, None)?,
             logical::ValueKind::MaybeOne { input, selector } => self.scan(input, Some(selector.clone()))?,
+            logical::ValueKind::First(stream) => self.scan(stream, None)?,
             logical::ValueKind::Count(rows) => plan::ValueKind::Count(self.rows(rows)?),
             logical::ValueKind::Compute(compute) => plan::ValueKind::Compute(compute.try_map(|value| self.value(value))?),
             logical::ValueKind::Insert(_) => return Err(Diagnostic::new(
@@ -187,6 +216,7 @@ impl Planner {
             input,
             binding,
             filter,
+            first,
             value,
         } = &stream.value
         else {
@@ -211,6 +241,20 @@ impl Planner {
                     binding: binding.clone(),
                     filter: self.filter(filter)?,
                     maybe_one,
+                    first: first
+                        .as_ref()
+                        .map(|key| {
+                            Ok(at(
+                                key,
+                                OrderKey {
+                                    value: Box::new(
+                                        self.value(&key.value.value)?,
+                                    ),
+                                    descending: key.value.descending,
+                                },
+                            ))
+                        })
+                        .transpose()?,
                     value: self.value(value)?,
                 },
             )),

@@ -7,13 +7,13 @@ use schemaforge::registry::find_pass;
 use schemaforge::Error;
 
 const PEOPLE: &str = include_str!(
-    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.schemaforge"
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.schemaforge"
 );
 const SCHEMA: &str = include_str!(
-    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.ir.kdl"
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.ir.kdl"
 );
 const LOGICAL: &str = include_str!(
-    "../../schemaforge-cli/tests/fixtures/end-to-end/people/schema.logical.kdl"
+    "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.logical.kdl"
 );
 
 fn lower(source: &str) -> logical::LogicalIr {

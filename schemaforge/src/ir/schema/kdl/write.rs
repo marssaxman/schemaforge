@@ -122,6 +122,11 @@ fn statement(value: &Spanned<Statement>) -> KdlNode {
         ),
         Statement::Delete(rows) => node("delete", write_rows(rows, expression)),
         Statement::Insert(insert) => node("insert", insert_children(insert)),
+        Statement::BulkInsert(bulk) => node(
+            "bulk-insert",
+            write_bulk_source(bulk, expression)
+                .chain(insert_children(&bulk.insert)),
+        ),
         Statement::Return(result) => {
             node("return", result.iter().map(expression))
         }
@@ -176,12 +181,15 @@ fn expression(value: &Expr) -> KdlNode {
             source,
             filter,
             maybe_one,
+            first,
             projection,
             terminal_span,
         } => {
             children.push(scan(source));
             children.extend(write_filter(filter, expression));
             children.extend(maybe_one.iter().map(write_selector));
+            children
+                .extend(first.iter().map(|key| write_first(key, expression)));
             children.push(with_span(
                 node("projection", [expression(projection)]),
                 terminal_span.as_ref(),
@@ -275,6 +283,25 @@ pub(in crate::ir) fn write_selector(selector: &Spanned<()>) -> KdlNode {
     with_span(KdlNode::new("maybe-one"), selector.span.as_ref())
 }
 
+pub(in crate::ir) fn write_first<V>(
+    key: &Spanned<OrderKey<V>>,
+    write: impl FnOnce(&V) -> KdlNode,
+) -> KdlNode {
+    let direction = if key.value.descending { "desc" } else { "asc" };
+    with_span(
+        with_children(atom("first", direction), [write(&key.value.value)]),
+        key.span.as_ref(),
+    )
+}
+
+pub(in crate::ir) fn write_bulk_source<V, I>(
+    bulk: &BulkInsert<V, I>,
+    write: impl FnOnce(&V) -> KdlNode,
+) -> impl Iterator<Item = KdlNode> + '_ {
+    once(node("source", [write(&bulk.source)]))
+        .chain(bulk.binding.iter().map(binding))
+}
+
 pub(in crate::ir) fn compute_parts<V>(
     compute: &Compute<V>,
     write: impl Fn(&V) -> KdlNode,
@@ -282,10 +309,13 @@ pub(in crate::ir) fn compute_parts<V>(
     let tag = match compute {
         Compute::Equal(..) => "equal",
         Compute::Greater(..) => "greater",
+        Compute::LessEqual(..) => "less-equal",
         Compute::Subtract(..) => "subtract",
         Compute::Or(..) => "or",
+        Compute::And(..) => "and",
         Compute::If(..) => "if",
         Compute::Require(..) => "require",
+        Compute::Exists(..) => "exists",
         Compute::QueryCall { .. } => "query-call",
     };
     let mut children = Vec::new();

@@ -259,6 +259,26 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             Statement::Insert(insert) => {
                 Statement::Insert(self.insert(insert, locals)?)
             }
+            Statement::BulkInsert(bulk) => {
+                let source = self.expression(&bulk.source, None, locals)?;
+                self.catalog.sequence_binding(
+                    &source.value.ty,
+                    &source.span,
+                    bulk.binding.as_ref(),
+                )?;
+                if let Some(binding) = &bulk.binding {
+                    locals.enter(binding)?;
+                }
+                let insert = self.insert(&bulk.insert, locals)?;
+                if let Some(binding) = &bulk.binding {
+                    locals.visible.remove(&binding.value.id);
+                }
+                Statement::BulkInsert(BulkInsert {
+                    source,
+                    binding: bulk.binding.clone(),
+                    insert,
+                })
+            }
             Statement::Return(value) => match (value, result) {
                 (Some(value), Some(result)) => Statement::Return(Some(
                     self.expression(value, Some(result), locals)?,
@@ -349,15 +369,38 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 source,
                 filter,
                 maybe_one,
+                first,
                 projection,
                 terminal_span,
             } => {
                 self.enter_row(source, locals)?;
                 let filter = self.filter(filter, locals)?;
+                if first.is_some() && maybe_one.is_some() {
+                    return Err(Diagnostic::new(
+                        "select cannot combine first and maybe-one",
+                        &expr.span,
+                    ));
+                }
+                let first = first
+                    .as_ref()
+                    .map(|key| {
+                        let value =
+                            self.expression(&key.value.value, None, locals)?;
+                        self.catalog
+                            .ordering_type(&value.value.ty, &value.span)?;
+                        Ok(copy_span(
+                            key,
+                            OrderKey {
+                                value: Box::new(value),
+                                descending: key.value.descending,
+                            },
+                        ))
+                    })
+                    .transpose()?;
                 let projection = self.expression(projection, None, locals)?;
                 self.leave_row(source, locals);
                 let element = Box::new(projection.value.ty.clone());
-                let ty = if maybe_one.is_some() {
+                let ty = if maybe_one.is_some() || first.is_some() {
                     Type::Optional(element)
                 } else {
                     Type::Seq(element)
@@ -368,6 +411,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                         source: source.clone(),
                         filter,
                         maybe_one: maybe_one.clone(),
+                        first,
                         projection: Box::new(projection),
                         terminal_span: terminal_span.clone(),
                     },
@@ -453,11 +497,19 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Greater(Box::new(a), Box::new(b))
             }
+            Compute::LessEqual(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::LessEqual(Box::new(a), Box::new(b))
+            }
             Compute::Subtract(a, b) => {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Subtract(Box::new(a), Box::new(b))
             }
             Compute::Or(a, b) => Compute::Or(
+                Box::new(self.expression(a, Some(&boolean), locals)?),
+                Box::new(self.expression(b, Some(&boolean), locals)?),
+            ),
+            Compute::And(a, b) => Compute::And(
                 Box::new(self.expression(a, Some(&boolean), locals)?),
                 Box::new(self.expression(b, Some(&boolean), locals)?),
             ),
@@ -469,6 +521,9 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             Compute::Require(value) => Compute::Require(Box::new(
                 self.expression(value, None, locals)?,
             )),
+            Compute::Exists(value) => {
+                Compute::Exists(Box::new(self.expression(value, None, locals)?))
+            }
             Compute::QueryCall { query, arguments } => {
                 let (parameters, _) =
                     self.catalog.query(query, arguments.len())?;
@@ -659,15 +714,9 @@ pub(crate) fn compute_type<'b, V: 'b>(
             check(ty, b)?;
             boolean
         }
-        Compute::Greater(a, b) => {
+        Compute::Greater(a, b) | Compute::LessEqual(a, b) => {
             let (ty, span) = type_and_span(a);
-            if !matches!(ty, Type::Scalar(scalar) if *scalar == Scalar::Text || scalar.integer_range().is_some())
-            {
-                return Err(Diagnostic::new(
-                    "ordering requires integers or text",
-                    span,
-                ));
-            }
+            catalog.ordering_type(ty, span)?;
             check(ty, b)?;
             boolean
         }
@@ -683,7 +732,7 @@ pub(crate) fn compute_type<'b, V: 'b>(
             check(ty, b)?;
             ty.clone()
         }
-        Compute::Or(a, b) => {
+        Compute::Or(a, b) | Compute::And(a, b) => {
             check(&boolean, a)?;
             check(&boolean, b)?;
             boolean
@@ -703,6 +752,15 @@ pub(crate) fn compute_type<'b, V: 'b>(
                 ));
             };
             *element.clone()
+        }
+        Compute::Exists(value) => {
+            if !matches!(type_and_span(value).0, Type::Optional(_)) {
+                return Err(Diagnostic::new(
+                    "exists expects an optional value",
+                    span,
+                ));
+            }
+            boolean
         }
         Compute::QueryCall { query, arguments } => {
             let (parameters, result) = catalog.query(query, arguments.len())?;

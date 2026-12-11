@@ -7,6 +7,7 @@ use crate::ir::schema::kdl::read::{
     read_compute, read_filter, read_let, read_rows, read_selector, read_unique,
     reference, result_type, table,
 };
+use crate::ir::schema::kdl::read::{read_bulk, read_first};
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
 use crate::Error;
 
@@ -70,11 +71,16 @@ fn block(raw: &KdlNode) -> Result<Spanned<Vec<Spanned<Statement>>>, Error> {
 fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
     let mut node = Node::new(raw)?;
     let stmt = match node.tag {
-        "append" => Statement::Append(Append {
-            table: node.child(table)?,
-            inputs: node.children(slot_value)?,
-        }),
+        "append" => Statement::Append(append(&mut node)?),
+        "bulk-insert" => {
+            Statement::BulkInsert(read_bulk(&mut node, value, append)?)
+        }
         "let" => Statement::Let(read_let(&mut node, value)?),
+        "let-insert" => Statement::LetInsert(read_let(&mut node, |raw| {
+            let mut node = Node::named(raw, "append")?;
+            let value = append(&mut node)?;
+            node.finish(value)
+        })?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, value)?,
             inputs: node.children(slot_value)?,
@@ -91,6 +97,13 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         _ => return Err(node.error("unknown plan statement")),
     };
     node.finish(stmt)
+}
+
+fn append(node: &mut Node) -> Result<Append, Error> {
+    Ok(Append {
+        table: node.child(table)?,
+        inputs: node.children(slot_value)?,
+    })
 }
 
 fn slot_value(raw: &KdlNode) -> Result<Spanned<SlotValue>, Error> {
@@ -150,11 +163,13 @@ fn projection(raw: &KdlNode) -> Result<Spanned<Projection>, Error> {
     let binding = node.optional("binding", binding)?;
     let filter = read_filter(&mut node, value)?;
     let maybe_one = node.optional("maybe-one", read_selector)?;
+    let first = node.optional("first", |raw| read_first(raw, value))?;
     let value = node.child(value)?;
     node.finish(Projection {
         binding,
         filter,
         maybe_one,
+        first,
         value,
     })
 }

@@ -28,9 +28,23 @@ struct Emitter<'a> {
     declarations: HashMap<DeclId, &'a Declaration>,
 }
 
+enum Visibility {
+    Public,
+    Private,
+}
+
+// Lowest to highest Rust precedence among the emitted infix operators.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Precedence {
+    LogicalOr,
+    LogicalAnd,
+    Comparison,
+}
+
 impl Emitter<'_> {
     fn library(&self, plan: &plan::PlanIr) -> String {
         let mut out = String::from(ERROR_API);
+        let mut has_identities = false;
         for decl in &plan.declarations {
             let decl = &decl.value;
             match &decl.kind {
@@ -38,14 +52,27 @@ impl Emitter<'_> {
                     self.record(&mut out, &ident(&decl.name.value), fields);
                 }
                 DeclKind::Table(layout) => {
+                    if layout.slots.iter().any(|field| field.value.identity) {
+                        has_identities = true;
+                        let reference = ref_type(decl.id);
+                        writeln!(out, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct {reference} {{\n    store: u64,\n    row: u64,\n}}\n").unwrap();
+                    }
                     out.push_str("#[doc(hidden)]\n");
                     self.record(&mut out, &row_type(decl.id), &layout.slots);
                 }
                 DeclKind::Proc { .. } | DeclKind::Query { .. } => {}
             }
         }
+        if has_identities {
+            out.push_str(STORE_ID_API);
+        }
 
         out.push_str("#[derive(Default)]\npub struct Db {\n");
+        if has_identities {
+            out.push_str(
+                "    __sf_store: __SfStoreId,\n    __sf_next_row: u64,\n",
+            );
+        }
         for decl in &plan.declarations {
             if matches!(decl.value.kind, DeclKind::Table(_)) {
                 let id = decl.value.id;
@@ -71,6 +98,9 @@ impl Emitter<'_> {
             out.push_str(
                 "    fn __sf_candidate(&self) -> Self {\n        Self {\n",
             );
+            if has_identities {
+                out.push_str("            __sf_store: self.__sf_store,\n            __sf_next_row: self.__sf_next_row,\n");
+            }
             for decl in &plan.declarations {
                 if matches!(decl.value.kind, DeclKind::Table(_)) {
                     let table = table_name(decl.value.id);
@@ -94,7 +124,28 @@ impl Emitter<'_> {
                         parameters,
                         Some(&result.value),
                         "&self",
+                        Visibility::Public,
                     );
+                    let checks = self.argument_checks(parameters);
+                    if !checks.is_empty() {
+                        out.push_str(&checks);
+                        let implementation =
+                            query_implementation(decl.value.id);
+                        writeln!(
+                            out,
+                            "        self.{implementation}({})\n    }}\n",
+                            argument_names(parameters)
+                        )
+                        .unwrap();
+                        self.signature(
+                            &mut out,
+                            &implementation,
+                            parameters,
+                            Some(&result.value),
+                            "&self",
+                            Visibility::Private,
+                        );
+                    }
                     let value = self.value(body, parameters, "        ");
                     writeln!(out, "        Ok({value})\n    }}\n").unwrap();
                 }
@@ -111,16 +162,15 @@ impl Emitter<'_> {
                         parameters,
                         result,
                         "&mut self",
+                        Visibility::Public,
                     );
+                    out.push_str(&self.argument_checks(parameters));
                     if *transactional {
                         let implementation =
                             format!("__sf_proc_{}", decl.value.id.0);
-                        let args = parameters
-                            .iter()
-                            .map(|param| ident(&param.value.name.value))
-                            .collect::<Vec<_>>();
+                        let args = argument_names(parameters);
                         out.push_str("        let mut __sf_next = self.__sf_candidate();\n");
-                        writeln!(out, "        let __sf_result = __sf_next.{implementation}({})?;", args.join(", ")).unwrap();
+                        writeln!(out, "        let __sf_result = __sf_next.{implementation}({args})?;").unwrap();
                         out.push_str("        *self = __sf_next;\n        Ok(__sf_result)\n    }\n\n");
                         self.signature(
                             &mut out,
@@ -128,6 +178,7 @@ impl Emitter<'_> {
                             parameters,
                             result,
                             "&mut self",
+                            Visibility::Private,
                         );
                     }
                     self.body(&mut out, &body.value, parameters);
@@ -168,11 +219,11 @@ impl Emitter<'_> {
         parameters: &[Spanned<Binding>],
         result: Option<&Type>,
         receiver: &str,
+        visibility: Visibility,
     ) {
-        let visibility = if name.starts_with("__sf_proc_") {
-            ""
-        } else {
-            "pub "
+        let visibility = match visibility {
+            Visibility::Public => "pub ",
+            Visibility::Private => "",
         };
         write!(out, "    {visibility}fn {name}({receiver}").unwrap();
         for param in parameters {
@@ -207,40 +258,52 @@ impl Emitter<'_> {
                     )
                     .unwrap();
                 }
+                Statement::LetInsert(binding) => {
+                    let name = binding_name(binding.id);
+                    self.append_row(
+                        out,
+                        &binding.value.value,
+                        parameters,
+                        &binding.value.span,
+                        Some(&name),
+                    );
+                }
                 Statement::Update { rows, inputs } => {
                     self.update(out, rows, inputs, &stmt.span, parameters)
                 }
                 Statement::Delete(rows) => self.delete(out, rows, parameters),
                 Statement::Append(append) => {
-                    let table = append.table.value;
-                    let row = self.construct(
-                        &row_type(table),
-                        append.inputs.iter().map(|input| {
-                            (
-                                self.slot(table, input.value.slot.value),
-                                &input.value.value,
-                            )
-                        }),
-                        parameters,
-                        "        ",
+                    self.append_row(out, append, parameters, &stmt.span, None);
+                }
+                Statement::BulkInsert(bulk) => {
+                    let table = bulk.insert.table.value;
+                    let source =
+                        self.value(&bulk.source, parameters, "        ");
+                    let binding = bulk.binding.as_ref().map_or_else(
+                        || "_".into(),
+                        |binding| binding_name(binding.value.id),
                     );
-                    writeln!(out, "        let __sf_row = {row};").unwrap();
+                    let row = self.insert_row(
+                        &bulk.insert,
+                        parameters,
+                        "            ",
+                    );
+                    writeln!(out, "        let mut __sf_batch = ::std::vec::Vec::new();\n        for {binding} in {source} {{\n            __sf_batch.push({row});\n        }}").unwrap();
+                    let checks = self.stored_reference_checks(
+                        table,
+                        &stmt.span,
+                        "            ",
+                    );
+                    if !checks.is_empty() {
+                        writeln!(out, "        for __sf_row in &__sf_batch {{\n{checks}        }}").unwrap();
+                    }
                     writeln!(
                         out,
-                        "        self.{}.push(__sf_row);",
+                        "        self.{}.extend(__sf_batch);",
                         table_name(table)
                     )
                     .unwrap();
-                    if !self.layout(table).unique.is_empty() {
-                        writeln!(
-                            out,
-                            "        Self::__sf_unique_{}(&self.{}, {})?;",
-                            table.0,
-                            table_name(table),
-                            span_literal(&stmt.span)
-                        )
-                        .unwrap();
-                    }
+                    self.check_insert_unique(out, table, &stmt.span);
                 }
                 Statement::Return(value) => {
                     let result = value.as_ref().map_or_else(
@@ -253,6 +316,149 @@ impl Emitter<'_> {
             }
         }
         out.push_str("        Ok(())\n");
+    }
+
+    fn argument_checks(&self, parameters: &[Spanned<Binding>]) -> String {
+        parameters
+            .iter()
+            .map(|parameter| {
+                self.reference_checks(
+                    &parameter.value.ty.value,
+                    &ident(&parameter.value.name.value),
+                    "        ",
+                    "Error::WrongStore",
+                )
+            })
+            .collect()
+    }
+
+    fn stored_reference_checks(
+        &self,
+        table: DeclId,
+        span: &Option<std::ops::Range<usize>>,
+        indent: &str,
+    ) -> String {
+        // The scan plan currently retains identity-bearing rows, so an issued
+        // same-store reference remains live.
+        let name = &self.declarations[&table].name.value;
+        self.layout(table).slots.iter().filter(|field| !field.value.identity).map(|field| {
+            let field = &field.value;
+            let field_name = &field.name.value;
+            let failure = format!("Error::StoredReference {{ table: {name:?}, field: {field_name:?}, edit: {}, constraint: {} }}", span_literal(span), span_literal(&field.name.span));
+            self.reference_checks(&field.ty.value, &format!("__sf_row.{}", ident(field_name)), indent, &failure)
+        }).collect()
+    }
+
+    fn reference_checks(
+        &self,
+        ty: &Type,
+        value: &str,
+        indent: &str,
+        failure: &str,
+    ) -> String {
+        match ty {
+            Type::Ref(_) => format!("{indent}if ({value}).store != self.__sf_store.0 {{\n{indent}    return Err({failure});\n{indent}}}\n"),
+            Type::Optional(element) | Type::Seq(element) => {
+                let checks = self.reference_checks(element, "__sf_arg", &format!("{indent}    "), failure);
+                if checks.is_empty() {
+                    return checks;
+                }
+                let header = if matches!(ty, Type::Optional(_)) {
+                    format!("if let Some(__sf_arg) = ({value}).as_ref()")
+                } else {
+                    format!("for __sf_arg in ({value}).iter()")
+                };
+                format!("{indent}{header} {{\n{checks}{indent}}}\n")
+            }
+            Type::Named(id) | Type::Row(id) => {
+                let fields = match &self.declarations[id].kind {
+                    DeclKind::Record(fields) => fields,
+                    DeclKind::Table(layout) => &layout.slots,
+                    _ => unreachable!("verified data declaration"),
+                };
+                fields.iter().filter(|field| !field.value.identity).map(|field| self.reference_checks(
+                    &field.value.ty.value,
+                    &format!("({value}).{}", ident(&field.value.name.value)),
+                    indent,
+                    failure,
+                )).collect()
+            }
+            Type::Scalar(_) => String::new(),
+        }
+    }
+
+    fn append_row(
+        &self,
+        out: &mut String,
+        append: &plan::Append,
+        parameters: &[Spanned<Binding>],
+        span: &Option<std::ops::Range<usize>>,
+        binding: Option<&str>,
+    ) {
+        let table = append.table.value;
+        let row = self.insert_row(append, parameters, "        ");
+        writeln!(out, "        let __sf_row = {row};").unwrap();
+        out.push_str(&self.stored_reference_checks(table, span, "        "));
+        if let Some(binding) = binding {
+            let field =
+                self.identity_field(table).expect("verified identity field");
+            writeln!(
+                out,
+                "        let {binding} = __sf_row.{};",
+                ident(&field.name.value)
+            )
+            .unwrap();
+        }
+        writeln!(out, "        self.{}.push(__sf_row);", table_name(table))
+            .unwrap();
+        self.check_insert_unique(out, table, span);
+    }
+
+    fn check_insert_unique(
+        &self,
+        out: &mut String,
+        table: DeclId,
+        span: &Option<std::ops::Range<usize>>,
+    ) {
+        if !self.layout(table).unique.is_empty() {
+            writeln!(
+                out,
+                "        Self::__sf_unique_{}(&self.{}, {})?;",
+                table.0,
+                table_name(table),
+                span_literal(span)
+            )
+            .unwrap();
+        }
+    }
+
+    fn insert_row(
+        &self,
+        append: &plan::Append,
+        parameters: &[Spanned<Binding>],
+        indent: &str,
+    ) -> String {
+        let table = append.table.value;
+        let inner = format!("{indent}    ");
+        let fields = append.inputs.iter().map(|input| {
+            (
+                self.slot(table, input.value.slot.value),
+                self.value(&input.value.value, parameters, &inner),
+            )
+        });
+        let identity = self.identity_field(table).map(|field| {
+            let reference = ref_type(table);
+            (field, format!("{{ let row = self.__sf_next_row; self.__sf_next_row = row.checked_add(1).expect(\"row identity space exhausted\"); {reference} {{ store: self.__sf_store.0, row }} }}"))
+        });
+        self.construct(&row_type(table), fields.chain(identity), indent)
+    }
+
+    fn identity_field(&self, table: DeclId) -> Option<&Field> {
+        self.layout(table)
+            .slots
+            .iter()
+            .find(|f| f.value.identity)
+            .map(|f| &f.value)
     }
 
     fn unique_checks(
@@ -328,6 +534,11 @@ impl Emitter<'_> {
             .unwrap();
         }
         out.push_str("            }\n");
+        let checks =
+            self.stored_reference_checks(table, span, "                ");
+        if !checks.is_empty() {
+            writeln!(out, "            for __sf_row in &__sf_replacement {{\n{checks}            }}").unwrap();
+        }
         if !self.layout(table).unique.is_empty() {
             writeln!(
                 out,
@@ -440,7 +651,10 @@ impl Emitter<'_> {
         let table = source.table.value;
         let storage = table_name(table);
         let binding = projection.binding.as_ref();
-        if projection.filter.is_none() && projection.maybe_one.is_none() {
+        if projection.filter.is_none()
+            && projection.maybe_one.is_none()
+            && projection.first.is_none()
+        {
             let row = binding.map_or_else(
                 || "_".into(),
                 |binding| binding_name(binding.value.id),
@@ -468,7 +682,23 @@ impl Emitter<'_> {
             parameters,
             &inner,
         );
-        if let Some(selector) = &projection.maybe_one {
+        if let Some(order) = &projection.first {
+            let body = format!("{inner}    ");
+            let comparison = if order.value.descending { ">" } else { "<" };
+            writeln!(out, "{inner}let mut __sf_best = None;\n{inner}for __sf_index in __sf_selected {{").unwrap();
+            Self::bind_index(&mut out, table, binding, &body);
+            let key = self.value(&order.value.value, parameters, &body);
+            writeln!(out, "{body}let __sf_key = {key};\n{body}if __sf_best.as_ref().map_or(true, |(_, key)| &__sf_key {comparison} key) {{\n{body}    __sf_best = Some((__sf_index, __sf_key));\n{body}}}\n{inner}}}").unwrap();
+            writeln!(out, "{inner}if let Some((__sf_index, _)) = __sf_best {{")
+                .unwrap();
+            Self::bind_index(&mut out, table, binding, &body);
+            let value = self.value(&projection.value, parameters, &body);
+            writeln!(
+                out,
+                "{body}Some({value})\n{inner}}} else {{\n{body}None\n{inner}}}"
+            )
+            .unwrap();
+        } else if let Some(selector) = &projection.maybe_one {
             let arm = format!("{inner}        ");
             writeln!(out, "{inner}match __sf_selected.len() {{\n{inner}    0 => None,\n{inner}    1 => {{").unwrap();
             writeln!(out, "{arm}let __sf_index = __sf_selected.into_iter().next().expect(\"one selected row\");").unwrap();
@@ -502,15 +732,22 @@ impl Emitter<'_> {
             ValueKind::Local(id) => owned(local(*id, parameters), &op.value.ty),
             ValueKind::Compute(operation) => {
                 let render = |arg| self.value(arg, parameters, indent);
-                let operand = |value: &ValueOp, or: bool| {
+                let operand = |value: &ValueOp, parent: Precedence| {
                     let rendered = self.value(value, parameters, indent);
                     let group = match &value.value.kind {
+                        // Rust requires parentheses around nested comparisons.
                         ValueKind::Compute(
-                            Compute::Equal(..) | Compute::Greater(..),
-                        ) => !or,
-                        ValueKind::Compute(
-                            Compute::Or(..) | Compute::If(..),
-                        ) => true,
+                            Compute::Equal(..)
+                            | Compute::Greater(..)
+                            | Compute::LessEqual(..),
+                        ) => parent >= Precedence::Comparison,
+                        ValueKind::Compute(Compute::And(..)) => {
+                            parent > Precedence::LogicalAnd
+                        }
+                        ValueKind::Compute(Compute::Or(..)) => {
+                            parent > Precedence::LogicalOr
+                        }
+                        ValueKind::Compute(Compute::If(..)) => true,
                         _ => false,
                     };
                     if group {
@@ -519,16 +756,22 @@ impl Emitter<'_> {
                         rendered
                     }
                 };
+                let infix = |a, b, operator, precedence| {
+                    format!(
+                        "{} {operator} {}",
+                        operand(a, precedence),
+                        operand(b, precedence)
+                    )
+                };
                 match operation {
                     Compute::Equal(a, b) => {
-                        format!(
-                            "{} == {}",
-                            operand(a, false),
-                            operand(b, false)
-                        )
+                        infix(a, b, "==", Precedence::Comparison)
                     }
                     Compute::Greater(a, b) => {
-                        format!("{} > {}", operand(a, false), operand(b, false))
+                        infix(a, b, ">", Precedence::Comparison)
+                    }
+                    Compute::LessEqual(a, b) => {
+                        infix(a, b, "<=", Precedence::Comparison)
                     }
                     Compute::Subtract(a, b) => format!(
                         "({}).checked_sub({}).ok_or(Error::IntegerOverflow {{ span: {} }})?",
@@ -537,7 +780,10 @@ impl Emitter<'_> {
                         span_literal(&op.span)
                     ),
                     Compute::Or(a, b) => {
-                        format!("{} || {}", operand(a, true), operand(b, true))
+                        infix(a, b, "||", Precedence::LogicalOr)
+                    }
+                    Compute::And(a, b) => {
+                        infix(a, b, "&&", Precedence::LogicalAnd)
                     }
                     Compute::If(a, b, c) => format!(
                         "if {} {{ {} }} else {{ {} }}",
@@ -550,9 +796,17 @@ impl Emitter<'_> {
                         render(value),
                         span_literal(&op.span)
                     ),
+                    Compute::Exists(value) => format!("({}).is_some()", render(value)),
                     Compute::QueryCall { query, arguments } => {
-                        let name =
-                            ident(&self.declarations[&query.value].name.value);
+                        let declaration = self.declarations[&query.value];
+                        let DeclKind::Query { parameters: inputs, .. } = &declaration.kind else {
+                            unreachable!("verified query");
+                        };
+                        let name = if self.argument_checks(inputs).is_empty() {
+                            ident(&declaration.name.value)
+                        } else {
+                            query_implementation(query.value)
+                        };
                         let arguments = arguments
                             .iter()
                             .map(|arg| self.value(arg, parameters, indent))
@@ -611,15 +865,15 @@ impl Emitter<'_> {
             }
             ValueKind::Construct { record, fields } => {
                 let decl = self.declarations[&record.value];
+                let inner = format!("{indent}    ");
                 self.construct(
                     &ident(&decl.name.value),
                     fields.iter().map(|input| {
                         (
                             self.field(record.value, input.value.field.value),
-                            &input.value.value,
+                            self.value(&input.value.value, parameters, &inner),
                         )
                     }),
-                    parameters,
                     indent,
                 )
             }
@@ -652,20 +906,14 @@ impl Emitter<'_> {
     fn construct<'a>(
         &self,
         name: &str,
-        fields: impl Iterator<Item = (&'a Field, &'a ValueOp)>,
-        parameters: &[Spanned<Binding>],
+        fields: impl Iterator<Item = (&'a Field, String)>,
         indent: &str,
     ) -> String {
         let inner = format!("{indent}    ");
         let mut out = format!("{name} {{\n");
         for (field, value) in fields {
-            writeln!(
-                out,
-                "{inner}{}: {},",
-                ident(&field.name.value),
-                self.value(value, parameters, &inner)
-            )
-            .unwrap();
+            writeln!(out, "{inner}{}: {},", ident(&field.name.value), value)
+                .unwrap();
         }
         write!(out, "{indent}}}").unwrap();
         out
@@ -705,9 +953,7 @@ impl Emitter<'_> {
             Type::Optional(element) => {
                 format!("::core::option::Option<{}>", self.ty(element))
             }
-            Type::Ref(_) => {
-                unreachable!("vector plans lack generated identities")
-            }
+            Type::Ref(table) => ref_type(*table),
         }
     }
 }
@@ -729,6 +975,7 @@ fn parameter_name(
 fn owned(place: String, ty: &Type) -> String {
     match ty {
         Type::Scalar(scalar) if *scalar != Scalar::Text => place,
+        Type::Ref(_) => place,
         _ => format!("{place}.clone()"),
     }
 }
@@ -739,6 +986,22 @@ fn binding_name(id: LocalId) -> String {
 
 fn row_type(id: DeclId) -> String {
     format!("__SfRow{}", id.0)
+}
+
+fn ref_type(id: DeclId) -> String {
+    format!("__SfRef{}", id.0)
+}
+
+fn query_implementation(id: DeclId) -> String {
+    format!("__sf_query_{}", id.0)
+}
+
+fn argument_names(parameters: &[Spanned<Binding>]) -> String {
+    parameters
+        .iter()
+        .map(|param| ident(&param.value.name.value))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn table_name(id: DeclId) -> String {
@@ -754,6 +1017,7 @@ fn ident(name: &str) -> String {
     if !valid
         || name.starts_with("__sf_")
         || name.starts_with("__SfRow")
+        || name.starts_with("__SfRef")
         || matches!(
             name,
             "_" | "self"
@@ -762,6 +1026,7 @@ fn ident(name: &str) -> String {
                 | "crate"
                 | "Db"
                 | "Error"
+                | "__SfStoreId"
                 | "default"
                 | "new"
                 | "Ok"
@@ -843,6 +1108,13 @@ pub enum Error {
     MultipleMatches { span: Option<(usize, usize)> },
     CountOverflow { span: Option<(usize, usize)> },
     IntegerOverflow { span: Option<(usize, usize)> },
+    WrongStore,
+    StoredReference {
+        table: &'static str,
+        field: &'static str,
+        edit: Option<(usize, usize)>,
+        constraint: Option<(usize, usize)>,
+    },
     Unique {
         table: &'static str,
         fields: &'static [&'static str],
@@ -858,5 +1130,19 @@ impl ::core::fmt::Display for Error {
 }
 
 impl ::std::error::Error for Error {}
+
+"#;
+
+const STORE_ID_API: &str = r#"#[derive(Clone, Copy)]
+struct __SfStoreId(u64);
+
+impl Default for __SfStoreId {
+    fn default() -> Self {
+        use ::std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_STORE: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT_STORE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("store identity space exhausted"))
+    }
+}
 
 "#;
