@@ -106,6 +106,7 @@ pub struct Declaration<T: ExpressionType = Type> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclKind<T: ExpressionType = Type> {
     Record(Vec<Spanned<Field>>),
+    Enum(Vec<Name>),
     Opaque,
     Table(Table),
     Proc {
@@ -169,6 +170,27 @@ pub struct OrderKey<V> {
     pub descending: bool,
 }
 
+pub type Block<S> = Spanned<Vec<Spanned<S>>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch<V, S> {
+    pub condition: V,
+    pub then_block: Block<S>,
+    pub else_block: Option<Block<S>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call<V> {
+    pub procedure: Spanned<DeclId>,
+    pub arguments: Vec<V>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Take<V> {
+    pub rows: Rows<V>,
+    pub order: Vec<Spanned<OrderKey<V>>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BulkInsert<V, I> {
     pub source: V,
@@ -179,6 +201,14 @@ pub struct BulkInsert<V, I> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Compute<V> {
     Equal(Box<V>, Box<V>),
+    NotEqual(Box<V>, Box<V>),
+    Add(Box<V>, Box<V>),
+    Not(Box<V>),
+    Some(Box<V>),
+    EnumMember {
+        enumeration: Spanned<DeclId>,
+        member: Name,
+    },
     Greater(Box<V>, Box<V>),
     LessEqual(Box<V>, Box<V>),
     Subtract(Box<V>, Box<V>),
@@ -202,6 +232,21 @@ impl<V> Compute<V> {
             Self::Equal(a, b) => {
                 Compute::Equal(Box::new(map(a)?), Box::new(map(b)?))
             }
+            Self::NotEqual(a, b) => {
+                Compute::NotEqual(Box::new(map(a)?), Box::new(map(b)?))
+            }
+            Self::Add(a, b) => {
+                Compute::Add(Box::new(map(a)?), Box::new(map(b)?))
+            }
+            Self::Not(value) => Compute::Not(Box::new(map(value)?)),
+            Self::Some(value) => Compute::Some(Box::new(map(value)?)),
+            Self::EnumMember {
+                enumeration,
+                member,
+            } => Compute::EnumMember {
+                enumeration: enumeration.clone(),
+                member: member.clone(),
+            },
             Self::Greater(a, b) => {
                 Compute::Greater(Box::new(map(a)?), Box::new(map(b)?))
             }
@@ -235,13 +280,19 @@ impl<V> Compute<V> {
     pub(crate) fn inputs(&self) -> Vec<&V> {
         match self {
             Self::Equal(a, b)
+            | Self::NotEqual(a, b)
+            | Self::Add(a, b)
             | Self::Greater(a, b)
             | Self::LessEqual(a, b)
             | Self::Subtract(a, b)
             | Self::And(a, b)
             | Self::Or(a, b) => vec![a, b],
             Self::If(a, b, c) => vec![a, b, c],
-            Self::Require(value) | Self::Exists(value) => vec![value],
+            Self::Require(value)
+            | Self::Exists(value)
+            | Self::Not(value)
+            | Self::Some(value) => vec![value],
+            Self::EnumMember { .. } => vec![],
             Self::QueryCall { arguments, .. } => arguments.iter().collect(),
         }
     }
@@ -250,10 +301,14 @@ impl<V> Compute<V> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement<T: ExpressionType = Type> {
     Let(Let<Expr<T>>),
+    If(Branch<Expr<T>, Self>),
+    Assert(Expr<T>),
+    Call(Call<Expr<T>>),
     Insert(Insert<T>),
     BulkInsert(BulkInsert<Expr<T>, Insert<T>>),
     Update {
         rows: Rows<Expr<T>>,
+        just_one: Option<Spanned<()>>,
         fields: Vec<Spanned<Assignment<T>>>,
     },
     Delete(Rows<Expr<T>>),
@@ -291,6 +346,7 @@ pub enum ExprKind<T: ExpressionType = Type> {
         terminal_span: Option<Range<usize>>,
     },
     Count(Rows<Expr<T>>),
+    Take(Take<Expr<T>>),
     Insert(Insert<T>),
 }
 
@@ -300,6 +356,7 @@ pub enum Literal {
     NegativeInteger(u64),
     Text(String),
     Bool(bool),
+    None,
 }
 
 impl Literal {
@@ -316,13 +373,14 @@ impl Literal {
         match self {
             Self::Integer(magnitude) => Some(i128::from(*magnitude)),
             Self::NegativeInteger(magnitude) => Some(-i128::from(*magnitude)),
-            Self::Text(_) | Self::Bool(_) => None,
+            Self::Text(_) | Self::Bool(_) | Self::None => None,
         }
     }
 
     pub(crate) fn fits_type(&self, ty: &Type) -> bool {
         match (self, ty) {
-            (Self::Bool(_), Type::Scalar(Scalar::Bool))
+            (Self::None, Type::Optional(_))
+            | (Self::Bool(_), Type::Scalar(Scalar::Bool))
             | (Self::Text(_), Type::Scalar(Scalar::Text)) => true,
             (_, Type::Scalar(scalar)) => self
                 .integer_value()

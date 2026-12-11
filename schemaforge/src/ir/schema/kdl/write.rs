@@ -29,6 +29,10 @@ fn declaration(value: &Spanned<Declaration>) -> KdlNode {
             children.extend(fields.iter().map(field));
             "record"
         }
+        DeclKind::Enum(members) => {
+            children.extend(members.iter().map(name));
+            "enum"
+        }
         DeclKind::Opaque => "opaque",
         DeclKind::Table(table) => {
             children.extend(write_table(table));
@@ -118,9 +122,20 @@ pub(in crate::ir) fn binding(value: &Spanned<Binding>) -> KdlNode {
 fn statement(value: &Spanned<Statement>) -> KdlNode {
     let statement = match &value.value {
         Statement::Let(binding) => write_let(binding, expression),
-        Statement::Update { rows, fields } => node(
+        Statement::If(branch) => write_if(branch, expression, statement),
+        Statement::Assert(condition) => node("assert", [expression(condition)]),
+        Statement::Call(call) => write_call(call, expression),
+        Statement::Update {
+            rows,
+            just_one,
+            fields,
+        } => node(
             "update",
-            write_rows(rows, expression).chain(fields.iter().map(assignment)),
+            write_rows(rows, expression)
+                .chain(just_one.iter().map(|selector| {
+                    with_span(KdlNode::new("just-one"), selector.span.as_ref())
+                }))
+                .chain(fields.iter().map(assignment)),
         ),
         Statement::Delete(rows) => node("delete", write_rows(rows, expression)),
         Statement::Insert(insert) => node("insert", insert_children(insert)),
@@ -201,6 +216,10 @@ fn expression(value: &Expr) -> KdlNode {
                 terminal_span.as_ref(),
             ));
             KdlNode::new("select")
+        }
+        ExprKind::Take(take) => {
+            children.extend(write_take(take, expression));
+            KdlNode::new("take")
         }
         ExprKind::Count(rows) => {
             children.extend(write_rows(rows, expression));
@@ -303,11 +322,62 @@ pub(in crate::ir) fn write_first<V>(
     key: &Spanned<OrderKey<V>>,
     write: impl FnOnce(&V) -> KdlNode,
 ) -> KdlNode {
+    write_order_key(key, "first", write)
+}
+
+fn write_order_key<V>(
+    key: &Spanned<OrderKey<V>>,
+    tag: &str,
+    write: impl FnOnce(&V) -> KdlNode,
+) -> KdlNode {
     let direction = if key.value.descending { "desc" } else { "asc" };
     with_span(
-        with_children(atom("first", direction), [write(&key.value.value)]),
+        with_children(atom(tag, direction), [write(&key.value.value)]),
         key.span.as_ref(),
     )
+}
+
+pub(in crate::ir) fn write_take<V>(
+    take: &Take<V>,
+    write: impl Fn(&V) -> KdlNode,
+) -> Vec<KdlNode> {
+    write_rows(&take.rows, &write)
+        .chain(
+            take.order
+                .iter()
+                .map(|key| write_order_key(key, "order-key", &write)),
+        )
+        .collect()
+}
+
+pub(in crate::ir) fn write_if<V, S>(
+    branch: &Branch<V, S>,
+    value: impl FnOnce(&V) -> KdlNode,
+    statement: impl Fn(&Spanned<S>) -> KdlNode,
+) -> KdlNode {
+    let block = |tag, body: &Block<S>| {
+        with_span(
+            node(tag, body.value.iter().map(&statement)),
+            body.span.as_ref(),
+        )
+    };
+    node(
+        "if",
+        [value(&branch.condition), block("then", &branch.then_block)]
+            .into_iter()
+            .chain(branch.else_block.iter().map(|body| block("else", body))),
+    )
+}
+
+pub(in crate::ir) fn write_call<V>(
+    call: &Call<V>,
+    value: impl Fn(&V) -> KdlNode,
+) -> KdlNode {
+    let proc = with_span(
+        id("proc", call.procedure.value.0),
+        call.procedure.span.as_ref(),
+    );
+    node("call", once(proc).chain(call.arguments.iter().map(value)))
 }
 
 pub(in crate::ir) fn write_bulk_source<V, I>(
@@ -324,6 +394,11 @@ pub(in crate::ir) fn compute_parts<V>(
 ) -> (&'static str, Vec<KdlNode>) {
     let tag = match compute {
         Compute::Equal(..) => "equal",
+        Compute::NotEqual(..) => "not-equal",
+        Compute::Add(..) => "add",
+        Compute::Not(..) => "not",
+        Compute::Some(..) => "some",
+        Compute::EnumMember { .. } => "enum-member",
         Compute::Greater(..) => "greater",
         Compute::LessEqual(..) => "less-equal",
         Compute::Subtract(..) => "subtract",
@@ -339,6 +414,17 @@ pub(in crate::ir) fn compute_parts<V>(
         children
             .push(with_span(id("query", query.value.0), query.span.as_ref()));
     }
+    if let Compute::EnumMember {
+        enumeration,
+        member,
+    } = compute
+    {
+        children.push(with_span(
+            id("enum", enumeration.value.0),
+            enumeration.span.as_ref(),
+        ));
+        children.push(name(member));
+    }
     children.extend(compute.inputs().into_iter().map(write));
     (tag, children)
 }
@@ -351,5 +437,6 @@ pub(in crate::ir) fn write_literal(literal: &Literal) -> KdlNode {
         }
         Literal::Text(text) => atom("text", text.as_str()),
         Literal::Bool(value) => atom("bool", *value),
+        Literal::None => KdlNode::new("none"),
     }
 }

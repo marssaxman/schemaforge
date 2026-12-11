@@ -77,9 +77,10 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         let catalog = Catalog::new(schema.declarations.iter().map(|decl| {
             let kind = match &decl.value.kind {
                 DeclKind::Record(fields) => DataKind::Record(fields),
+                DeclKind::Enum(members) => DataKind::Enum(members),
                 DeclKind::Opaque => DataKind::Opaque,
                 DeclKind::Table(table) => DataKind::Table(&table.fields),
-                DeclKind::Proc { .. } => DataKind::Operation,
+                DeclKind::Proc { parameters, .. } => DataKind::Proc(parameters),
                 DeclKind::Query {
                     parameters, result, ..
                 } => DataKind::Query(parameters, result),
@@ -110,7 +111,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     fn check_declarations(&self) -> Result<(), Diagnostic> {
         for decl in &self.schema.declarations {
             match &decl.value.kind {
-                DeclKind::Record(_) | DeclKind::Opaque => {}
+                DeclKind::Record(_) | DeclKind::Enum(_) | DeclKind::Opaque => {}
                 DeclKind::Table(table) => {
                     self.catalog.check_unique(&table.fields, &table.unique)?
                 }
@@ -152,6 +153,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     ) -> Result<Spanned<Declaration>, Diagnostic> {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DeclKind::Record(fields.clone()),
+            DeclKind::Enum(members) => DeclKind::Enum(members.clone()),
             DeclKind::Opaque => DeclKind::Opaque,
             DeclKind::Table(fields) => DeclKind::Table(fields.clone()),
             DeclKind::Proc {
@@ -163,24 +165,12 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 for parameter in parameters {
                     locals.enter(parameter)?;
                 }
-                let statements = body
-                    .value
-                    .iter()
-                    .map(|stmt| {
-                        self.statement(
-                            stmt,
-                            result.as_ref().map(|ty| &ty.value),
-                            &mut locals,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                // The supported block is straight-line. A return anywhere in
-                // it is sufficient, and every statement is checked.
-                if result.is_some()
-                    && !statements
-                        .iter()
-                        .any(|stmt| matches!(stmt.value, Statement::Return(_)))
-                {
+                let body = self.block(
+                    body,
+                    result.as_ref().map(|ty| &ty.value),
+                    &mut locals,
+                )?;
+                if result.is_some() && !always_returns(&body) {
                     return Err(Diagnostic::new(
                         "a value-returning proc needs a return",
                         &body.span,
@@ -189,7 +179,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 DeclKind::Proc {
                     parameters: parameters.clone(),
                     result: result.clone(),
-                    body: copy_span(body, statements),
+                    body,
                 }
             }
             DeclKind::Query {
@@ -220,6 +210,25 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         ))
     }
 
+    fn block(
+        &self,
+        body: &Block<Statement<T>>,
+        result: Option<&Type>,
+        locals: &mut Locals,
+    ) -> Result<Block<Statement>, Diagnostic> {
+        let statements = body
+            .value
+            .iter()
+            .map(|stmt| self.statement(stmt, result, locals))
+            .collect::<Result<Vec<_>, _>>()?;
+        for statement in &statements {
+            if let Statement::Let(binding) = &statement.value {
+                locals.visible.remove(&binding.id);
+            }
+        }
+        Ok(copy_span(body, statements))
+    }
+
     fn statement(
         &self,
         stmt: &Spanned<Statement<T>>,
@@ -230,7 +239,52 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             Statement::Let(binding) => {
                 Statement::Let(self.let_binding(binding, &stmt.span, locals)?)
             }
-            Statement::Update { rows, fields } => {
+            Statement::If(branch) => Statement::If(Branch {
+                condition: self.expression(
+                    &branch.condition,
+                    Some(&Type::Scalar(Scalar::Bool)),
+                    locals,
+                )?,
+                then_block: self.block(&branch.then_block, result, locals)?,
+                else_block: branch
+                    .else_block
+                    .as_ref()
+                    .map(|block| self.block(block, result, locals))
+                    .transpose()?,
+            }),
+            Statement::Assert(condition) => {
+                Statement::Assert(self.expression(
+                    condition,
+                    Some(&Type::Scalar(Scalar::Bool)),
+                    locals,
+                )?)
+            }
+            Statement::Call(call) => {
+                let parameters = self
+                    .catalog
+                    .procedure(&call.procedure, call.arguments.len())?;
+                let arguments = call
+                    .arguments
+                    .iter()
+                    .zip(parameters)
+                    .map(|(value, param)| {
+                        self.expression(
+                            value,
+                            Some(&param.value.ty.value),
+                            locals,
+                        )
+                    })
+                    .collect::<Result<_, _>>()?;
+                Statement::Call(Call {
+                    procedure: call.procedure.clone(),
+                    arguments,
+                })
+            }
+            Statement::Update {
+                rows,
+                just_one,
+                fields,
+            } => {
                 if fields.is_empty() {
                     return Err(Diagnostic::new(
                         "an update needs a field assignment",
@@ -253,6 +307,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 )?;
                 self.leave_row(source, locals);
                 Statement::Update {
+                    just_one: just_one.clone(),
                     rows: Rows {
                         source: source.clone(),
                         filter,
@@ -415,7 +470,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 )
             }
             ExprKind::Compute(compute) => {
-                let compute = self.compute(compute, locals)?;
+                let compute = self.compute(compute, expected, locals)?;
                 let ty = compute_type(
                     &self.catalog,
                     &compute,
@@ -474,6 +529,48 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                         projection: Box::new(projection),
                         terminal_span: terminal_span.clone(),
                     },
+                )
+            }
+            ExprKind::Take(take) => {
+                let rows = &take.rows;
+                let source = &rows.source;
+                if source.value.binding.is_none() {
+                    return Err(Diagnostic::new(
+                        "take requires a row binding",
+                        &source.span,
+                    ));
+                }
+                self.enter_row(source, locals)?;
+                let filter = self.filter(&rows.filter, locals)?;
+                let order = take
+                    .order
+                    .iter()
+                    .map(|key| {
+                        let value =
+                            self.expression(&key.value.value, None, locals)?;
+                        self.catalog
+                            .ordering_type(&value.value.ty, &value.span)?;
+                        Ok(copy_span(
+                            key,
+                            OrderKey {
+                                value: Box::new(value),
+                                descending: key.value.descending,
+                            },
+                        ))
+                    })
+                    .collect::<Result<_, Diagnostic>>()?;
+                self.leave_row(source, locals);
+                let ty =
+                    Type::Seq(Box::new(Type::Row(source.value.table.value)));
+                (
+                    ty,
+                    ExprKind::Take(Take {
+                        rows: Rows {
+                            source: source.clone(),
+                            filter,
+                        },
+                        order,
+                    }),
                 )
             }
             ExprKind::Count(rows) => {
@@ -544,6 +641,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     fn compute(
         &self,
         compute: &Compute<Expr<T>>,
+        expected: Option<&Type>,
         locals: &mut Locals,
     ) -> Result<Compute<Expr>, Diagnostic> {
         let boolean = Type::Scalar(Scalar::Bool);
@@ -552,6 +650,35 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Equal(Box::new(a), Box::new(b))
             }
+            Compute::NotEqual(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::NotEqual(Box::new(a), Box::new(b))
+            }
+            Compute::Add(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::Add(Box::new(a), Box::new(b))
+            }
+            Compute::Not(value) => Compute::Not(Box::new(self.expression(
+                value,
+                Some(&boolean),
+                locals,
+            )?)),
+            Compute::Some(value) => {
+                let element = match expected {
+                    Some(Type::Optional(element)) => Some(element.as_ref()),
+                    _ => None,
+                };
+                Compute::Some(Box::new(
+                    self.expression(value, element, locals)?,
+                ))
+            }
+            Compute::EnumMember {
+                enumeration,
+                member,
+            } => Compute::EnumMember {
+                enumeration: enumeration.clone(),
+                member: member.clone(),
+            },
             Compute::Greater(a, b) => {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Greater(Box::new(a), Box::new(b))
@@ -611,7 +738,9 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         b: &Expr<T>,
         locals: &mut Locals,
     ) -> Result<(Expr, Expr), Diagnostic> {
-        if yields_literal(a) && !yields_literal(b) {
+        if (yields_literal(a) && !yields_literal(b))
+            || (is_none_literal(a) && !is_none_literal(b))
+        {
             let b = self.expression(b, None, locals)?;
             let a = self.expression(a, Some(&b.value.ty), locals)?;
             Ok((a, b))
@@ -628,6 +757,15 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         expected: Option<&Type>,
         span: &Option<Range<usize>>,
     ) -> Result<Type, Diagnostic> {
+        if matches!(literal, Literal::None) {
+            let Some(ty @ Type::Optional(_)) = expected else {
+                return Err(Diagnostic::new(
+                    "none requires a known optional type",
+                    span,
+                ));
+            };
+            return Ok(ty.clone());
+        }
         let scalar = match literal {
             Literal::Integer(_) | Literal::NegativeInteger(_) => {
                 let scalar = match expected {
@@ -651,6 +789,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             }
             Literal::Text(_) => Scalar::Text,
             Literal::Bool(_) => Scalar::Bool,
+            Literal::None => unreachable!(),
         };
         Ok(Type::Scalar(scalar))
     }
@@ -731,10 +870,30 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     }
 }
 
+fn always_returns(block: &Block<Statement>) -> bool {
+    block.value.iter().any(|statement| match &statement.value {
+        Statement::Return(_) => true,
+        Statement::If(branch) => {
+            always_returns(&branch.then_block)
+                && branch.else_block.as_ref().is_some_and(always_returns)
+        }
+        _ => false,
+    })
+}
+
 fn yields_literal<T: ExpressionType>(expr: &Expr<T>) -> bool {
     match &expr.value.kind {
         ExprKind::Literal(_) => true,
         ExprKind::Body(body) => yields_literal(&body.result),
+        ExprKind::Compute(Compute::Some(value)) => yields_literal(value),
+        _ => false,
+    }
+}
+
+fn is_none_literal<T: ExpressionType>(expr: &Expr<T>) -> bool {
+    match &expr.value.kind {
+        ExprKind::Literal(Literal::None) => true,
+        ExprKind::Body(body) => is_none_literal(&body.result),
         _ => false,
     }
 }
@@ -773,7 +932,7 @@ pub(crate) fn compute_type<'b, V: 'b>(
         catalog.expect_type(expected, actual, span)
     };
     Ok(match compute {
-        Compute::Equal(a, b) => {
+        Compute::Equal(a, b) | Compute::NotEqual(a, b) => {
             let (ty, span) = type_and_span(a);
             catalog.equality_type(ty, span)?;
             check(ty, b)?;
@@ -785,18 +944,33 @@ pub(crate) fn compute_type<'b, V: 'b>(
             check(ty, b)?;
             boolean
         }
-        Compute::Subtract(a, b) => {
+        Compute::Subtract(a, b) | Compute::Add(a, b) => {
             let (ty, span) = type_and_span(a);
             if !matches!(ty, Type::Scalar(scalar) if scalar.integer_range().is_some())
             {
                 return Err(Diagnostic::new(
-                    "subtraction requires integers",
+                    if matches!(compute, Compute::Add(..)) {
+                        "addition requires integers"
+                    } else {
+                        "subtraction requires integers"
+                    },
                     span,
                 ));
             }
             check(ty, b)?;
             ty.clone()
         }
+        Compute::Not(value) => {
+            check(&boolean, value)?;
+            boolean
+        }
+        Compute::Some(value) => {
+            Type::Optional(Box::new(type_and_span(value).0.clone()))
+        }
+        Compute::EnumMember {
+            enumeration,
+            member,
+        } => catalog.enum_member(enumeration, member)?,
         Compute::Or(a, b) | Compute::And(a, b) => {
             check(&boolean, a)?;
             check(&boolean, b)?;

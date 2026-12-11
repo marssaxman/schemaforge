@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
-    Binding, BulkInsert, Compute, DeclId, ExpressionBody, Field, FieldId, Let,
-    Literal, LocalId, OrderKey, Rows, Type, Unique,
+    Binding, Branch, BulkInsert, Call, Compute, DeclId, ExpressionBody, Field,
+    FieldId, Let, Literal, LocalId, OrderKey, Rows, Take, Type, Unique,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +23,7 @@ pub struct Declaration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclKind {
     Record(Vec<Spanned<Field>>),
+    Enum(Vec<Name>),
     Opaque,
     Table(VectorLayout),
     Proc {
@@ -58,9 +59,14 @@ impl VectorLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
     Let(Let<ValueOp>),
+    If(Branch<ValueOp, Self>),
+    Assert(ValueOp),
+    Call(Call<ValueOp>),
     LetInsert(Let<Spanned<Append>>),
+    LetTake(Let<Spanned<Take<ValueOp>>>),
     Update {
         rows: Rows<ValueOp>,
+        just_one: Option<Spanned<()>>,
         inputs: Vec<Spanned<SlotValue>>,
     },
     Delete(Rows<ValueOp>),
@@ -149,14 +155,24 @@ pub(crate) fn requires_transaction(
             return transactional_append(append.table.value);
         }
     }
-    statements.iter().any(|stmt| {
-        matches!(
-            stmt.value,
-            Statement::Append(_)
-                | Statement::LetInsert(_)
-                | Statement::BulkInsert(_)
-                | Statement::Update { .. }
-                | Statement::Delete(_)
-        )
-    })
+    statements.iter().any(|stmt| edits(&stmt.value))
+}
+
+fn edits(statement: &Statement) -> bool {
+    match statement {
+        Statement::If(branch) => branch
+            .then_block
+            .value
+            .iter()
+            .chain(branch.else_block.iter().flat_map(|block| &block.value))
+            .any(|stmt| edits(&stmt.value)),
+        Statement::Call(_)
+        | Statement::LetTake(_)
+        | Statement::Append(_)
+        | Statement::LetInsert(_)
+        | Statement::BulkInsert(_)
+        | Statement::Update { .. }
+        | Statement::Delete(_) => true,
+        _ => false,
+    }
 }

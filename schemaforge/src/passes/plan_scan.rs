@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use crate::ir::ast::Spanned;
 use crate::ir::schema::{
-    BulkInsert, DeclId, Diagnostic, ExpressionBody, FieldId, Let, OrderKey,
-    Rows, Type,
+    Block, Branch, BulkInsert, Call, DeclId, Diagnostic, ExpressionBody,
+    FieldId, Let, OrderKey, Rows, Take, Type,
 };
 use crate::ir::{logical, plan};
 
@@ -64,6 +64,9 @@ impl Planner {
             logical::DeclKind::Record(fields) => {
                 plan::DeclKind::Record(fields.clone())
             }
+            logical::DeclKind::Enum(members) => {
+                plan::DeclKind::Enum(members.clone())
+            }
             logical::DeclKind::Opaque => plan::DeclKind::Opaque,
             logical::DeclKind::Table(_) => {
                 plan::DeclKind::Table(self.layouts[&input.value.id].clone())
@@ -73,19 +76,15 @@ impl Planner {
                 result,
                 body,
             } => {
-                let statements = body
-                    .value
-                    .iter()
-                    .map(|stmt| self.statement(stmt))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let body = self.block(body)?;
                 plan::DeclKind::Proc {
                     transactional: plan::requires_transaction(
-                        &statements,
+                        &body.value,
                         |id| self.layouts[&id].transactional_append(),
                     ),
                     parameters: parameters.clone(),
                     result: result.clone(),
-                    body: at(body, statements),
+                    body,
                 }
             }
             logical::DeclKind::Query {
@@ -108,6 +107,18 @@ impl Planner {
         ))
     }
 
+    fn block(
+        &self,
+        input: &Block<logical::Statement>,
+    ) -> Result<Block<plan::Statement>, Diagnostic> {
+        let statements = input
+            .value
+            .iter()
+            .map(|stmt| self.statement(stmt))
+            .collect::<Result<_, _>>()?;
+        Ok(at(input, statements))
+    }
+
     fn statement(
         &self,
         input: &Spanned<logical::Statement>,
@@ -123,6 +134,38 @@ impl Planner {
                             value: at(&binding.value, self.append(insert)?),
                         })
                     }
+                    logical::ValueKind::Take(take) => {
+                        plan::Statement::LetTake(Let {
+                            id: binding.id,
+                            name: binding.name.clone(),
+                            annotation: binding.annotation.clone(),
+                            value: at(
+                                &binding.value,
+                                Take {
+                                    rows: self.rows(&take.rows)?,
+                                    order: take
+                                        .order
+                                        .iter()
+                                        .map(|key| {
+                                            Ok(at(
+                                                key,
+                                                OrderKey {
+                                                    value: Box::new(
+                                                        self.value(
+                                                            &key.value.value,
+                                                        )?,
+                                                    ),
+                                                    descending: key
+                                                        .value
+                                                        .descending,
+                                                },
+                                            ))
+                                        })
+                                        .collect::<Result<_, Diagnostic>>()?,
+                                },
+                            ),
+                        })
+                    }
                     _ => plan::Statement::Let(Let {
                         id: binding.id,
                         name: binding.name.clone(),
@@ -131,13 +174,35 @@ impl Planner {
                     }),
                 }
             }
-            logical::Statement::Update { rows, fields } => {
-                plan::Statement::Update {
-                    rows: self.rows(rows)?,
-                    inputs: self
-                        .writes(rows.source.value.table.value, fields)?,
-                }
+            logical::Statement::If(branch) => plan::Statement::If(Branch {
+                condition: self.value(&branch.condition)?,
+                then_block: self.block(&branch.then_block)?,
+                else_block: branch
+                    .else_block
+                    .as_ref()
+                    .map(|block| self.block(block))
+                    .transpose()?,
+            }),
+            logical::Statement::Assert(condition) => {
+                plan::Statement::Assert(self.value(condition)?)
             }
+            logical::Statement::Call(call) => plan::Statement::Call(Call {
+                procedure: call.procedure.clone(),
+                arguments: call
+                    .arguments
+                    .iter()
+                    .map(|value| self.value(value))
+                    .collect::<Result<_, _>>()?,
+            }),
+            logical::Statement::Update {
+                rows,
+                just_one,
+                fields,
+            } => plan::Statement::Update {
+                rows: self.rows(rows)?,
+                just_one: just_one.clone(),
+                inputs: self.writes(rows.source.value.table.value, fields)?,
+            },
             logical::Statement::Delete(rows) => {
                 plan::Statement::Delete(self.rows(rows)?)
             }
@@ -209,6 +274,9 @@ impl Planner {
             logical::ValueKind::First(stream) => self.scan(stream, None)?,
             logical::ValueKind::Count(rows) => plan::ValueKind::Count(self.rows(rows)?),
             logical::ValueKind::Compute(compute) => plan::ValueKind::Compute(compute.try_map(|value| self.value(value))?),
+            logical::ValueKind::Take(_) => return Err(Diagnostic::new(
+                "the vector scan planner requires take to initialize a let binding", &input.span,
+            )),
             logical::ValueKind::Insert(_) => return Err(Diagnostic::new(
                 "the vector scan planner does not support value-producing inserts", &input.span,
             )),

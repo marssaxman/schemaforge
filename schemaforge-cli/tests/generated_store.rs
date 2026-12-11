@@ -23,6 +23,11 @@ fn codespan_distinguishes_empty_and_missing_lines() {
     build_and_run_host("codespan", "source_lines", "schemaforge");
 }
 
+#[test]
+fn vfs_coalesces_changes_and_rolls_back_replacement_and_take() {
+    build_and_run_host("vfs", "virtual_files", "schemaforge");
+}
+
 fn build_and_run_host(scenario: &str, schema: &str, input_extension: &str) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/end-to-end")

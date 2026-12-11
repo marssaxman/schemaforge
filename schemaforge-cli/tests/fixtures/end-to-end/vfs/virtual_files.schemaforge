@@ -1,0 +1,120 @@
+// Candidate based on docs/case-studies/vfs.md. The host supplies normalized
+// paths and content hashes. This demo discards unused or superseded
+// contents on success and returns the pending payloads from drain.
+dialect 1;
+schema virtual_files;
+
+// Copiable host value; a shared handle can avoid copying the underlying resource.
+opaque Contents;
+
+type FileState = enum(Deleted, Excluded, Existing);
+type ChangeKind = enum(Create, Modify, Delete);
+type FileLookup = { id: ref<Path>, excluded: bool };
+type PendingInfo = { kind: ChangeKind, ticket: u64 };
+
+table Path {
+  identity id,
+  path: text,
+  state: FileState,
+  hash: optional<u64>,
+  unique (path),
+}
+
+table Pending {
+  file: ref<Path>,
+  kind: ChangeKind,
+  ticket: u64,
+  contents: optional<Contents>,
+  unique (file),
+  unique (ticket),
+}
+
+query interned_path(path: text) -> optional<ref<Path>> {
+  from file in Path
+  where file.path == path
+  select maybe_one file.id
+}
+
+query lookup(path: text) -> optional<FileLookup> {
+  from file in Path
+  where file.path == path and file.state != FileState.Deleted
+  select maybe_one FileLookup({ id = file.id, excluded = file.state == FileState.Excluded })
+}
+
+query existing_files() -> seq<ref<Path>> {
+  from file in Path
+  where file.state == FileState.Existing
+  select file.id
+}
+
+query pending_info(id: ref<Path>) -> optional<PendingInfo> {
+  from change in Pending
+  where change.file == id
+  select maybe_one PendingInfo({ kind = change.kind, ticket = change.ticket })
+}
+
+query last_pending_ticket() -> optional<u64> {
+  from change in Pending
+  order by change.ticket
+  select last change.ticket
+}
+
+// Helper for put and remove. It reads metadata from existing pending rows.
+proc record_change(id: ref<Path>, incoming: ChangeKind, contents: optional<Contents>) {
+  let previous = pending_info(id);
+  let highest = last_pending_ticket();
+  let ticket = if (exists previous) then (require previous).ticket
+               else if (exists highest) then require highest + 1
+               else 0;
+  let kind = if incoming == ChangeKind.Delete or not (exists previous) then incoming
+             else if (require previous).kind == ChangeKind.Create then ChangeKind.Create
+             else ChangeKind.Modify;
+
+  delete change in Pending where change.file == id;
+  insert Pending { file = id, kind = kind, ticket = ticket, contents = contents };
+}
+
+proc put_checked(path: text, hash: u64, contents: Contents, confirm: bool) -> bool {
+  if not (exists interned_path(path)) {
+    insert Path { path = path, state = FileState.Deleted, hash = none };
+  }
+  let id = require interned_path(path);
+  if id.state == FileState.Excluded or id.hash == some(hash) {
+    return false;
+  }
+  let incoming = if id.state == FileState.Deleted then ChangeKind.Create else ChangeKind.Modify;
+  update just_one file in Path
+    where file.id == id
+    set state = FileState.Existing, hash = some(hash);
+  record_change(id, incoming, some(contents));
+  assert confirm;
+  return true;
+}
+
+proc remove(path: text) -> bool {
+  let found = interned_path(path);
+  if not (exists found) {
+    return false;
+  }
+  let id = require found;
+  if id.state != FileState.Existing {
+    return false;
+  }
+  update just_one file in Path
+    where file.id == id
+    set state = FileState.Deleted, hash = none;
+  record_change(id, ChangeKind.Delete, none);
+  return true;
+}
+
+// Register a fresh excluded path for the demo.
+proc add_excluded(path: text) {
+  insert Path { path = path, state = FileState.Excluded, hash = none };
+}
+
+// Remove pending rows and return their values; resource lifetime follows host handles.
+proc drain_checked(confirm: bool) -> seq<Pending> {
+  let rows = from change in Pending order by change.ticket take change;
+  assert confirm;
+  return rows;
+}

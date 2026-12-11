@@ -12,41 +12,63 @@ pub fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
             DeclKind::Query { body, .. } => {
                 expression(body, Context::ReadOnly)?
             }
-            DeclKind::Proc { body, .. } => {
-                for stmt in &body.value {
-                    match &stmt.value {
-                        Statement::Let(local) => {
-                            expression(&local.value, Context::Mutable)?
-                        }
-                        Statement::Update {
-                            rows,
-                            fields: assignments,
-                        } => {
-                            if let Some(filter) = &rows.filter {
-                                expression(filter, Context::ReadOnly)?;
-                            }
-                            fields(assignments, Context::ReadOnly)?;
-                        }
-                        Statement::Delete(rows) => {
-                            if let Some(filter) = &rows.filter {
-                                expression(filter, Context::ReadOnly)?;
-                            }
-                        }
-                        Statement::Insert(insert) => {
-                            fields(&insert.fields, Context::ReadOnly)?
-                        }
-                        Statement::BulkInsert(bulk) => {
-                            expression(&bulk.source, Context::ReadOnly)?;
-                            fields(&bulk.insert.fields, Context::ReadOnly)?;
-                        }
-                        Statement::Return(Some(value)) => {
-                            expression(value, Context::Mutable)?
-                        }
-                        Statement::Return(None) => (),
-                    }
+            DeclKind::Proc { body, .. } => block(body)?,
+            DeclKind::Record(_)
+            | DeclKind::Enum(_)
+            | DeclKind::Table(_)
+            | DeclKind::Opaque => (),
+        }
+    }
+    Ok(())
+}
+
+fn block(body: &Block<Statement>) -> Result<(), Diagnostic> {
+    for stmt in &body.value {
+        match &stmt.value {
+            Statement::If(branch) => {
+                expression(&branch.condition, Context::Mutable)?;
+                block(&branch.then_block)?;
+                if let Some(otherwise) = &branch.else_block {
+                    block(otherwise)?;
                 }
             }
-            DeclKind::Record(_) | DeclKind::Table(_) | DeclKind::Opaque => (),
+            Statement::Assert(condition) => {
+                expression(condition, Context::Mutable)?
+            }
+            Statement::Call(call) => {
+                for argument in &call.arguments {
+                    expression(argument, Context::Mutable)?;
+                }
+            }
+            Statement::Let(local) => {
+                expression(&local.value, Context::Mutable)?
+            }
+            Statement::Update {
+                rows,
+                fields: assignments,
+                ..
+            } => {
+                if let Some(filter) = &rows.filter {
+                    expression(filter, Context::ReadOnly)?;
+                }
+                fields(assignments, Context::ReadOnly)?;
+            }
+            Statement::Delete(rows) => {
+                if let Some(filter) = &rows.filter {
+                    expression(filter, Context::ReadOnly)?;
+                }
+            }
+            Statement::Insert(insert) => {
+                fields(&insert.fields, Context::ReadOnly)?
+            }
+            Statement::BulkInsert(bulk) => {
+                expression(&bulk.source, Context::ReadOnly)?;
+                fields(&bulk.insert.fields, Context::ReadOnly)?;
+            }
+            Statement::Return(Some(value)) => {
+                expression(value, Context::Mutable)?
+            }
+            Statement::Return(None) => (),
         }
     }
     Ok(())
@@ -101,6 +123,21 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
                 expression(&key.value.value, Context::ReadOnly)?;
             }
             expression(projection, Context::ReadOnly)
+        }
+        ExprKind::Take(take) => {
+            if matches!(context, Context::ReadOnly) {
+                return Err(Diagnostic::new(
+                    "take requires a mutable context",
+                    &expr.span,
+                ));
+            }
+            if let Some(filter) = &take.rows.filter {
+                expression(filter, Context::ReadOnly)?;
+            }
+            for key in &take.order {
+                expression(&key.value.value, Context::ReadOnly)?;
+            }
+            Ok(())
         }
         ExprKind::Insert(insert) => {
             if matches!(context, Context::ReadOnly) {

@@ -4,8 +4,8 @@ use crate::ir::ast::Spanned;
 use crate::ir::kdl::{wrapper, Node};
 use crate::ir::schema::kdl::read::{
     binding, field, id, integer_literal, name, parameters, plain_type,
-    read_compute, read_filter, read_let, read_rows, read_selector, read_table,
-    reference, result_type, table,
+    read_call, read_compute, read_filter, read_if, read_let, read_rows,
+    read_selector, read_table, read_take, reference, result_type, table,
 };
 use crate::ir::schema::kdl::read::{
     read_bulk, read_expression_body, read_first,
@@ -37,9 +37,10 @@ pub fn parse_kdl(source: &str) -> Result<LogicalIr, Error> {
 fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let mut node = Node::new(raw)?;
     let id = DeclId(id(&mut node)?);
-    let name = node.child(name)?;
+    let decl_name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
+        "enum" => DeclKind::Enum(node.children(name)?),
         "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {
@@ -54,7 +55,11 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
         },
         _ => return Err(node.error("unknown logical declaration")),
     };
-    node.finish(Declaration { id, name, kind })
+    node.finish(Declaration {
+        id,
+        name: decl_name,
+        kind,
+    })
 }
 
 fn block(raw: &KdlNode) -> Result<Spanned<Vec<Spanned<Statement>>>, Error> {
@@ -71,8 +76,14 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
             Statement::BulkInsert(read_bulk(&mut node, value, insert)?)
         }
         "let" => Statement::Let(read_let(&mut node, value)?),
+        "if" => Statement::If(read_if(&mut node, value, statement)?),
+        "assert" => Statement::Assert(node.child(value)?),
+        "call" => Statement::Call(read_call(&mut node, value)?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, value)?,
+            just_one: node.optional("just-one", |raw| {
+                Node::named(raw, "just-one")?.finish(())
+            })?,
             fields: node.children(field_value)?,
         },
         "delete" => Statement::Delete(read_rows(&mut node, value)?),
@@ -115,6 +126,7 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
             field: node.child(|raw| reference(raw, "member", FieldId))?,
             base: Box::new(node.child(value)?),
         },
+        "none" => ValueKind::Literal(Literal::None),
         "integer" => ValueKind::Literal(integer_literal(&mut node)?),
         "text" => ValueKind::Literal(Literal::Text(node.string()?.to_owned())),
         "bool" => ValueKind::Literal(Literal::Bool(
@@ -131,6 +143,7 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
         "collect" => ValueKind::Collect(Box::new(node.child(stream)?)),
         "select-first" => ValueKind::First(Box::new(node.child(stream)?)),
         "insert" => ValueKind::Insert(insert(&mut node)?),
+        "take" => ValueKind::Take(read_take(&mut node, value)?),
         "count" => ValueKind::Count(read_rows(&mut node, value)?),
         _ => ValueKind::Compute(read_compute(&mut node, value)?),
     };

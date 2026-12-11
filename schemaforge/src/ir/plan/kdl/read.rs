@@ -4,8 +4,8 @@ use crate::ir::ast::Spanned;
 use crate::ir::kdl::{group, wrapper, Node};
 use crate::ir::schema::kdl::read::{
     binding, field, id, integer_literal, name, parameters, plain_type,
-    read_compute, read_filter, read_let, read_rows, read_selector, read_unique,
-    reference, result_type, table,
+    read_call, read_compute, read_filter, read_if, read_let, read_rows,
+    read_selector, read_take, read_unique, reference, result_type, table,
 };
 use crate::ir::schema::kdl::read::{
     read_bulk, read_expression_body, read_first,
@@ -37,9 +37,10 @@ pub fn parse_kdl(source: &str) -> Result<PlanIr, Error> {
 fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let mut node = Node::new(raw)?;
     let id = DeclId(id(&mut node)?);
-    let name = node.child(name)?;
+    let decl_name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
+        "enum" => DeclKind::Enum(node.children(name)?),
         "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(VectorLayout {
             slots: node.child(|raw| group(raw, "vector", field))?,
@@ -62,7 +63,11 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
         },
         _ => return Err(node.error("unknown plan declaration")),
     };
-    node.finish(Declaration { id, name, kind })
+    node.finish(Declaration {
+        id,
+        name: decl_name,
+        kind,
+    })
 }
 
 fn block(raw: &KdlNode) -> Result<Spanned<Vec<Spanned<Statement>>>, Error> {
@@ -79,13 +84,24 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
             Statement::BulkInsert(read_bulk(&mut node, value, append)?)
         }
         "let" => Statement::Let(read_let(&mut node, value)?),
+        "let-take" => Statement::LetTake(read_let(&mut node, |raw| {
+            let mut take = Node::named(raw, "take")?;
+            let input = read_take(&mut take, value)?;
+            take.finish(input)
+        })?),
         "let-insert" => Statement::LetInsert(read_let(&mut node, |raw| {
             let mut node = Node::named(raw, "append")?;
             let value = append(&mut node)?;
             node.finish(value)
         })?),
+        "if" => Statement::If(read_if(&mut node, value, statement)?),
+        "assert" => Statement::Assert(node.child(value)?),
+        "call" => Statement::Call(read_call(&mut node, value)?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, value)?,
+            just_one: node.optional("just-one", |raw| {
+                Node::named(raw, "just-one")?.finish(())
+            })?,
             inputs: node.children(slot_value)?,
         },
         "delete" => Statement::Delete(read_rows(&mut node, value)?),
@@ -131,6 +147,7 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
         "expression-body" => {
             ValueKind::Body(read_expression_body(&mut node, value)?)
         }
+        "none" => ValueKind::Literal(Literal::None),
         "integer" => ValueKind::Literal(integer_literal(&mut node)?),
         "text" => ValueKind::Literal(Literal::Text(node.string()?.to_owned())),
         "bool" => ValueKind::Literal(Literal::Bool(

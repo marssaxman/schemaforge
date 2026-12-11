@@ -6,8 +6,8 @@ use crate::ir::ast::Spanned;
 use crate::ir::kdl::{node, with_children, with_span};
 use crate::ir::schema::kdl::write::{
     binding, compute_parts, field, id, name, result_type, table, type_node,
-    write_filter, write_let, write_literal, write_rows, write_selector,
-    write_table,
+    write_call, write_filter, write_if, write_let, write_literal, write_rows,
+    write_selector, write_table, write_take,
 };
 use crate::ir::schema::kdl::write::{
     write_bulk_source, write_expression_body, write_first,
@@ -32,6 +32,10 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
         DeclKind::Record(fields) => {
             children.extend(fields.iter().map(field));
             "record"
+        }
+        DeclKind::Enum(members) => {
+            children.extend(members.iter().map(name));
+            "enum"
         }
         DeclKind::Opaque => "opaque",
         DeclKind::Table(table) => {
@@ -76,9 +80,20 @@ fn statement(stmt: &Spanned<Statement>) -> KdlNode {
             write_bulk_source(bulk, value).chain(insert_children(&bulk.insert)),
         ),
         Statement::Let(binding) => write_let(binding, value),
-        Statement::Update { rows, fields } => node(
+        Statement::If(branch) => write_if(branch, value, statement),
+        Statement::Assert(condition) => node("assert", [value(condition)]),
+        Statement::Call(call) => write_call(call, value),
+        Statement::Update {
+            rows,
+            just_one,
+            fields,
+        } => node(
             "update",
-            write_rows(rows, value).chain(fields.iter().map(field_value)),
+            write_rows(rows, value)
+                .chain(just_one.iter().map(|selector| {
+                    with_span(KdlNode::new("just-one"), selector.span.as_ref())
+                }))
+                .chain(fields.iter().map(field_value)),
         ),
         Statement::Delete(rows) => node("delete", write_rows(rows, value)),
         Statement::Return(result) => node("return", result.iter().map(value)),
@@ -124,6 +139,10 @@ fn value(op: &ValueOp) -> KdlNode {
             let (tag, operands) = compute_parts(compute, value);
             children.extend(operands);
             KdlNode::new(tag)
+        }
+        ValueKind::Take(take) => {
+            children.extend(write_take(take, value));
+            KdlNode::new("take")
         }
         ValueKind::Count(rows) => {
             children.extend(write_rows(rows, value));

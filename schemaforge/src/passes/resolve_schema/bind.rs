@@ -47,9 +47,10 @@ impl Binder<'_, '_> {
         let name = declaration_name(decl);
         let id = self.symbol(name)?.id;
         let kind = match &decl.value {
-            ast::DeclKind::Type { ty, .. } => {
-                DeclKind::Record(self.record_type(ty)?)
-            }
+            ast::DeclKind::Type { ty, .. } => match &ty.value {
+                ast::TypeKind::Enum(members) => DeclKind::Enum(members.clone()),
+                _ => DeclKind::Record(self.record_type(ty)?),
+            },
             ast::DeclKind::Table { members, .. } => DeclKind::Table(Table {
                 fields: self.table_fields(id, members)?,
                 unique: members
@@ -83,15 +84,11 @@ impl Binder<'_, '_> {
                 let (parameters, mut scope) = self.parameters(parameters)?;
                 let result =
                     result.as_ref().map(|ty| self.ty(ty)).transpose()?;
-                let statements = body
-                    .value
-                    .iter()
-                    .map(|stmt| self.statement(stmt, &mut scope))
-                    .collect::<Result<_, _>>()?;
+                let body = self.block(body, &mut scope)?;
                 DeclKind::Proc {
                     parameters,
                     result,
-                    body: with_span(body, statements),
+                    body,
                 }
             }
             ast::DeclKind::Query {
@@ -262,6 +259,21 @@ impl Binder<'_, '_> {
         Ok((parameters, scope))
     }
 
+    fn block(
+        &self,
+        body: &ast::Block,
+        scope: &mut Scope,
+    ) -> Result<Block<Statement<()>>, Diagnostic> {
+        let outer = scope.locals.len();
+        let statements = body
+            .value
+            .iter()
+            .map(|stmt| self.statement(stmt, scope))
+            .collect::<Result<_, _>>()?;
+        scope.locals.truncate(outer);
+        Ok(with_span(body, statements))
+    }
+
     fn statement(
         &self,
         stmt: &ast::Stmt,
@@ -271,8 +283,30 @@ impl Binder<'_, '_> {
             ast::StmtKind::Let(local) => {
                 Statement::Let(self.let_binding(local, scope)?)
             }
+            ast::StmtKind::If {
+                condition,
+                then_block,
+                else_block,
+            } => Statement::If(Branch {
+                condition: self.expression(condition, scope)?,
+                then_block: self.block(then_block, scope)?,
+                else_block: else_block
+                    .as_ref()
+                    .map(|block| self.block(block, scope))
+                    .transpose()?,
+            }),
+            ast::StmtKind::Assert(condition) => {
+                Statement::Assert(self.expression(condition, scope)?)
+            }
+            ast::StmtKind::Call { name, arguments } => Statement::Call(Call {
+                procedure: with_span(name, self.symbol(name)?.id),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument, scope))
+                    .collect::<Result<_, _>>()?,
+            }),
             ast::StmtKind::Update {
-                cardinality: None,
+                cardinality,
                 target,
                 selection,
                 assignments,
@@ -289,7 +323,24 @@ impl Binder<'_, '_> {
                 )?;
                 let fields = self.assignments(table, assignments, scope)?;
                 scope.locals.truncate(outer);
-                Statement::Update { rows, fields }
+                let just_one = cardinality
+                    .as_ref()
+                    .map(|selector| {
+                        if selector.value == ast::Cardinality::JustOne {
+                            Ok(with_span(selector, ()))
+                        } else {
+                            Err(unsupported(
+                                "this update selector",
+                                &selector.span,
+                            ))
+                        }
+                    })
+                    .transpose()?;
+                Statement::Update {
+                    rows,
+                    just_one,
+                    fields,
+                }
             }
             ast::StmtKind::Delete {
                 cardinality: None,
@@ -425,13 +476,39 @@ impl Binder<'_, '_> {
             ast::ExprKind::Bool(value) => {
                 ExprKind::Literal(Literal::Bool(*value))
             }
+            ast::ExprKind::None => ExprKind::Literal(Literal::None),
             ast::ExprKind::Group(body) => {
                 return self.expression_body(body, scope);
             }
-            ast::ExprKind::Field { base, name } => ExprKind::Field {
-                base: Box::new(self.expression(base, scope)?),
-                field: name.clone(),
-            },
+            ast::ExprKind::Field { base, name } => {
+                if let ast::ExprKind::Name(owner) = &base.value {
+                    if let Some(symbol) =
+                        self.declarations.symbols.get(owner.value.as_str())
+                    {
+                        if matches!(&symbol.decl.value, ast::DeclKind::Type { ty, .. } if matches!(ty.value, ast::TypeKind::Enum(_)))
+                        {
+                            return Ok(with_span(
+                                expr,
+                                Expression {
+                                    ty: (),
+                                    kind: ExprKind::Compute(
+                                        Compute::EnumMember {
+                                            enumeration: with_span(
+                                                owner, symbol.id,
+                                            ),
+                                            member: name.clone(),
+                                        },
+                                    ),
+                                },
+                            ));
+                        }
+                    }
+                }
+                ExprKind::Field {
+                    base: Box::new(self.expression(base, scope)?),
+                    field: name.clone(),
+                }
+            }
             ast::ExprKind::Unary { operator, operand }
                 if operator.value == ast::UnaryOp::Require =>
             {
@@ -439,9 +516,27 @@ impl Binder<'_, '_> {
                     self.expression(operand, scope)?,
                 )))
             }
-            ast::ExprKind::Exists(value) => ExprKind::Compute(Compute::Exists(
-                Box::new(self.expression(value, scope)?),
-            )),
+            ast::ExprKind::Unary { operator, operand }
+                if operator.value == ast::UnaryOp::Not =>
+            {
+                let operand = self.expression(operand, scope)?;
+                if let ExprKind::Literal(Literal::Bool(value)) =
+                    operand.value.kind
+                {
+                    ExprKind::Literal(Literal::Bool(!value))
+                } else {
+                    ExprKind::Compute(Compute::Not(Box::new(operand)))
+                }
+            }
+            ast::ExprKind::Exists(value) => {
+                let value = self.expression(value, scope)?;
+                if matches!(value.value.kind, ExprKind::Literal(Literal::None))
+                {
+                    ExprKind::Literal(Literal::Bool(false))
+                } else {
+                    ExprKind::Compute(Compute::Exists(Box::new(value)))
+                }
+            }
             ast::ExprKind::Binary {
                 operator,
                 left,
@@ -468,6 +563,8 @@ impl Binder<'_, '_> {
                 let right = Box::new(right);
                 ExprKind::Compute(match operator.value {
                     ast::BinaryOp::Eq => Compute::Equal(left, right),
+                    ast::BinaryOp::Ne => Compute::NotEqual(left, right),
+                    ast::BinaryOp::Add => Compute::Add(left, right),
                     ast::BinaryOp::Gt => Compute::Greater(left, right),
                     ast::BinaryOp::Le => Compute::LessEqual(left, right),
                     ast::BinaryOp::Subtract => Compute::Subtract(left, right),
@@ -494,6 +591,23 @@ impl Binder<'_, '_> {
                 let ast::ExprKind::Name(name) = &callee.value else {
                     return Err(unsupported("this call target", &callee.span));
                 };
+                if name.value == "some" {
+                    let [argument] = arguments.as_slice() else {
+                        return Err(Diagnostic::new(
+                            "some takes one argument",
+                            &expr.span,
+                        ));
+                    };
+                    return Ok(with_span(
+                        expr,
+                        Expression {
+                            ty: (),
+                            kind: ExprKind::Compute(Compute::Some(Box::new(
+                                self.expression(argument, scope)?,
+                            ))),
+                        },
+                    ));
+                }
                 let symbol = self.symbol(name)?;
                 if matches!(symbol.decl.value, ast::DeclKind::Query { .. }) {
                     let arguments = arguments
@@ -559,21 +673,23 @@ impl Binder<'_, '_> {
             ));
         };
         let outer = scope.locals.len();
-        let uses_first = matches!(&pipeline.terminal.value, ast::TerminalKind::Select { mode: Some(mode), .. } if mode.value == ast::SelectMode::First);
+        let uses_extremum = matches!(&pipeline.terminal.value, ast::TerminalKind::Select { mode: Some(mode), .. } if matches!(mode.value, ast::SelectMode::First | ast::SelectMode::Last));
+        let takes_rows =
+            matches!(pipeline.terminal.value, ast::TerminalKind::Take { .. });
         let rows = self.rows(
             &pipeline.from,
             table,
             from.binding.as_ref(),
             &from.selection,
             scope,
-            uses_first,
+            uses_extremum || takes_rows,
         )?;
         let kind = match &pipeline.terminal.value {
             ast::TerminalKind::Select { mode, value } => {
                 let mut first = None;
                 let maybe_one = match mode {
                     None => None,
-                    Some(mode) if mode.value == ast::SelectMode::First => {
+                    Some(mode) if uses_extremum => {
                         let Some([key]) = from
                             .selection
                             .order_by
@@ -581,25 +697,15 @@ impl Binder<'_, '_> {
                             .map(|order| order.value.as_slice())
                         else {
                             return Err(unsupported(
-                                "first without exactly one sort key",
+                                "first or last without exactly one sort key",
                                 &mode.span,
                             ));
                         };
-                        let descending =
-                            key.value.direction.as_ref().is_some_and(
-                                |direction| {
-                                    direction.value == ast::SortDirection::Desc
-                                },
-                            );
-                        first = Some(with_span(
-                            key,
-                            OrderKey {
-                                value: Box::new(
-                                    self.expression(&key.value.value, scope)?,
-                                ),
-                                descending,
-                            },
-                        ));
+                        let mut key = self.order_key(key, scope)?;
+                        if mode.value == ast::SelectMode::Last {
+                            key.value.descending = !key.value.descending;
+                        }
+                        first = Some(key);
                         None
                     }
                     Some(mode)
@@ -627,6 +733,29 @@ impl Binder<'_, '_> {
                 }
             }
             ast::TerminalKind::Count => ExprKind::Count(rows),
+            ast::TerminalKind::Take {
+                cardinality: None,
+                name,
+            } => {
+                if from
+                    .binding
+                    .as_ref()
+                    .is_none_or(|binding| binding.value != name.value)
+                {
+                    return Err(Diagnostic::new(
+                        "take requires its row binding as the operand",
+                        &name.span,
+                    ));
+                }
+                let order = from
+                    .selection
+                    .order_by
+                    .iter()
+                    .flat_map(|order| &order.value)
+                    .map(|key| self.order_key(key, scope))
+                    .collect::<Result<_, _>>()?;
+                ExprKind::Take(Take { rows, order })
+            }
             _ => {
                 return Err(unsupported(
                     "this pipeline terminal",
@@ -636,6 +765,24 @@ impl Binder<'_, '_> {
         };
         scope.locals.truncate(outer);
         Ok(kind)
+    }
+
+    fn order_key(
+        &self,
+        key: &Spanned<ast::SortKeyData>,
+        scope: &mut Scope,
+    ) -> Result<Spanned<OrderKey<Expr<()>>>, Diagnostic> {
+        let descending =
+            key.value.direction.as_ref().is_some_and(|direction| {
+                direction.value == ast::SortDirection::Desc
+            });
+        Ok(with_span(
+            key,
+            OrderKey {
+                value: Box::new(self.expression(&key.value.value, scope)?),
+                descending,
+            },
+        ))
     }
 
     fn rows<T>(
@@ -866,6 +1013,13 @@ fn fold_binary_literals(
     right: &Literal,
     span: &Option<Range<usize>>,
 ) -> Result<Option<Literal>, Diagnostic> {
+    if matches!((left, right), (Literal::None, Literal::None)) {
+        return Ok(match operator {
+            ast::BinaryOp::Eq => Some(Literal::Bool(true)),
+            ast::BinaryOp::Ne => Some(Literal::Bool(false)),
+            _ => None,
+        });
+    }
     if let (ast::BinaryOp::And, Literal::Bool(a), Literal::Bool(b)) =
         (operator, left, right)
     {
@@ -886,10 +1040,19 @@ fn fold_binary_literals(
     match operator {
         ast::BinaryOp::Gt => Ok(Some(Literal::Bool(a > b))),
         ast::BinaryOp::Le => Ok(Some(Literal::Bool(a <= b))),
-        ast::BinaryOp::Subtract => {
-            Literal::from_integer(a - b).map(Some).ok_or_else(|| {
+        ast::BinaryOp::Subtract | ast::BinaryOp::Add => {
+            let result = if operator == ast::BinaryOp::Add {
+                a + b
+            } else {
+                a - b
+            };
+            Literal::from_integer(result).map(Some).ok_or_else(|| {
                 Diagnostic::new(
-                    "integer literal subtraction exceeds u64 magnitude",
+                    if operator == ast::BinaryOp::Add {
+                        "integer literal addition exceeds u64 magnitude"
+                    } else {
+                        "integer literal subtraction exceeds u64 magnitude"
+                    },
                     span,
                 )
             })

@@ -9,7 +9,7 @@ use crate::ir::plan::{
 };
 use crate::ir::schema::{
     Binding, Compute, DeclId, Diagnostic, Field, Let, LocalId, Rows, Scalar,
-    Type,
+    Take, Type,
 };
 
 use super::names::{
@@ -123,6 +123,14 @@ impl<'a> Emitter<'a> {
                         &ident(&decl.name.value),
                         fields,
                     );
+                }
+                DeclKind::Enum(members) => {
+                    let name = ident(&decl.name.value);
+                    writeln!(out, "#[allow(non_camel_case_types)]\n#[derive(Clone, Debug, PartialEq, Eq)]\npub enum {name} {{").unwrap();
+                    for member in members {
+                        writeln!(out, "    {},", ident(&member.value)).unwrap();
+                    }
+                    out.push_str("}\n\n");
                 }
                 DeclKind::Table(layout) => {
                     if layout.slots.iter().any(|field| field.value.identity) {
@@ -311,29 +319,39 @@ impl<'a> Emitter<'a> {
                         Visibility::Public,
                     );
                     out.push_str(&self.argument_checks(parameters));
+                    let implementation = proc_implementation(decl.value.id);
+                    let args = argument_names(parameters);
                     if *transactional {
-                        let implementation = proc_implementation(decl.value.id);
-                        let args = argument_names(parameters);
                         out.push_str("        let mut __sf_next = self.__sf_candidate();\n");
                         writeln!(out, "        let __sf_result = __sf_next.{implementation}({args})?;").unwrap();
                         out.push_str("        *self = __sf_next;\n        Ok(__sf_result)\n    }\n\n");
-                        self.signature(
-                            &mut out,
-                            &implementation,
-                            parameters,
-                            result,
-                            "&mut self",
-                            Visibility::Private,
-                        );
+                    } else {
+                        writeln!(
+                            out,
+                            "        self.{implementation}({args})\n    }}\n"
+                        )
+                        .unwrap();
                     }
-                    self.body(&mut out, &body.value, parameters);
+                    self.signature(
+                        &mut out,
+                        &implementation,
+                        parameters,
+                        result,
+                        "&mut self",
+                        Visibility::Private,
+                    );
+                    if !self.body(&mut out, &body.value, parameters, false) {
+                        out.push_str("        Ok(())\n");
+                    }
                     out.push_str("    }\n\n");
                 }
                 DeclKind::Table(layout) if !layout.unique.is_empty() => {
                     self.unique_checks(&mut out, decl.value.id, layout);
                 }
-                DeclKind::Opaque | DeclKind::Record(_) | DeclKind::Table(_) => {
-                }
+                DeclKind::Opaque
+                | DeclKind::Record(_)
+                | DeclKind::Enum(_)
+                | DeclKind::Table(_) => {}
             }
         }
         out.push_str("}\n");
@@ -395,7 +413,8 @@ impl<'a> Emitter<'a> {
         out: &mut String,
         statements: &[Spanned<Statement>],
         parameters: &[Spanned<Binding>],
-    ) {
+        nested: bool,
+    ) -> bool {
         for stmt in statements {
             match &stmt.value {
                 Statement::Let(binding) => {
@@ -411,9 +430,67 @@ impl<'a> Emitter<'a> {
                         Some(&name),
                     );
                 }
-                Statement::Update { rows, inputs } => {
-                    self.update(out, rows, inputs, &stmt.span, parameters)
+                Statement::If(branch) => {
+                    let condition =
+                        self.value(&branch.condition, parameters, "        ");
+                    writeln!(out, "        if {condition} {{").unwrap();
+                    let yes = self.branch_body(
+                        out,
+                        &branch.then_block.value,
+                        parameters,
+                    );
+                    let no = if let Some(otherwise) = &branch.else_block {
+                        out.push_str("        } else {\n");
+                        self.branch_body(out, &otherwise.value, parameters)
+                    } else {
+                        false
+                    };
+                    out.push_str("        }\n");
+                    if yes && no {
+                        return true;
+                    }
                 }
+                Statement::Assert(condition) => {
+                    let condition =
+                        self.value(condition, parameters, "        ");
+                    let span = span_literal(&stmt.span);
+                    writeln!(out, "        if !({condition}) {{\n            return Err(Error::AssertionFailed {{ span: {span} }});\n        }}").unwrap();
+                }
+                Statement::Call(call) => {
+                    let implementation =
+                        proc_implementation(call.procedure.value);
+                    let arguments = call
+                        .arguments
+                        .iter()
+                        .map(|arg| self.value(arg, parameters, "        "))
+                        .collect::<Vec<_>>();
+                    writeln!(
+                        out,
+                        "        self.{implementation}({})?;",
+                        arguments.join(", ")
+                    )
+                    .unwrap();
+                }
+                Statement::LetTake(binding) => {
+                    self.take(
+                        out,
+                        &binding.value.value,
+                        &binding_name(binding.id),
+                        parameters,
+                    );
+                }
+                Statement::Update {
+                    rows,
+                    just_one,
+                    inputs,
+                } => self.update(
+                    out,
+                    rows,
+                    inputs,
+                    just_one.as_ref(),
+                    &stmt.span,
+                    parameters,
+                ),
                 Statement::Delete(rows) => self.delete(out, rows, parameters),
                 Statement::Append(append) => {
                     self.append_row(out, append, parameters, &stmt.span, None);
@@ -453,12 +530,30 @@ impl<'a> Emitter<'a> {
                         || "()".into(),
                         |value| self.value(value, parameters, "        "),
                     );
-                    writeln!(out, "        Ok({result})").unwrap();
-                    return;
+                    if nested {
+                        writeln!(out, "        return Ok({result});").unwrap();
+                    } else {
+                        writeln!(out, "        Ok({result})").unwrap();
+                    }
+                    return true;
                 }
             }
         }
-        out.push_str("        Ok(())\n");
+        false
+    }
+
+    fn branch_body(
+        &self,
+        out: &mut String,
+        statements: &[Spanned<Statement>],
+        parameters: &[Spanned<Binding>],
+    ) -> bool {
+        let mut branch = String::new();
+        let returns = self.body(&mut branch, statements, parameters, true);
+        for line in branch.lines() {
+            writeln!(out, "    {line}").unwrap();
+        }
+        returns
     }
 
     fn argument_checks(&self, parameters: &[Spanned<Binding>]) -> String {
@@ -634,6 +729,7 @@ impl<'a> Emitter<'a> {
         out: &mut String,
         rows: &Rows<ValueOp>,
         inputs: &[Spanned<plan::SlotValue>],
+        just_one: Option<&Spanned<()>>,
         span: &Option<std::ops::Range<usize>>,
         parameters: &[Spanned<Binding>],
     ) {
@@ -648,6 +744,10 @@ impl<'a> Emitter<'a> {
             parameters,
             "            ",
         );
+        if let Some(selector) = just_one {
+            let span = span_literal(&selector.span);
+            writeln!(out, "            let __sf_matches = __sf_selected.len();\n            if __sf_matches != 1 {{\n                return Err(Error::ExpectedOne {{ matches: __sf_matches, span: {span} }});\n            }}").unwrap();
+        }
         writeln!(
             out,
             "            let mut __sf_replacement = self.{storage}.clone();"
@@ -691,6 +791,86 @@ impl<'a> Emitter<'a> {
             "            self.{storage} = __sf_replacement;\n        }}"
         )
         .unwrap();
+    }
+
+    fn take(
+        &self,
+        out: &mut String,
+        take: &Take<ValueOp>,
+        result: &str,
+        parameters: &[Spanned<Binding>],
+    ) {
+        let source = &take.rows.source.value;
+        let table = source.table.value;
+        let storage = table_name(table);
+        writeln!(out, "        let {result} = {{").unwrap();
+        self.select_indices(
+            out,
+            table,
+            source.binding.as_ref(),
+            take.rows.filter.as_deref(),
+            parameters,
+            "            ",
+        );
+        if !take.order.is_empty() {
+            out.push_str(concat!(
+                "            let mut __sf_ordered = ::std::vec::Vec::with_capacity(__sf_selected.len());\n",
+                "            for __sf_index in __sf_selected {\n",
+            ));
+            Self::bind_index(
+                out,
+                table,
+                source.binding.as_ref(),
+                "                ",
+            );
+            out.push_str("                let __sf_keys = (\n");
+            for key in &take.order {
+                let value = self.value(
+                    &key.value.value,
+                    parameters,
+                    "                    ",
+                );
+                writeln!(out, "                    {value},").unwrap();
+            }
+            out.push_str(concat!(
+                "                );\n",
+                "                __sf_ordered.push((__sf_keys, __sf_index));\n",
+                "            }\n",
+                "            __sf_ordered.sort_by(|(left, _), (right, _)| {\n",
+            ));
+            let comparisons = take
+                .order
+                .iter()
+                .enumerate()
+                .map(|(index, key)| {
+                    let (first, second) = if key.value.descending {
+                        ("right", "left")
+                    } else {
+                        ("left", "right")
+                    };
+                    format!("{first}.{index}.cmp(&{second}.{index})")
+                })
+                .collect::<Vec<_>>();
+            writeln!(out, "                {}", comparisons[0]).unwrap();
+            for comparison in &comparisons[1..] {
+                writeln!(
+                    out,
+                    "                    .then_with(|| {comparison})"
+                )
+                .unwrap();
+            }
+            out.push_str(concat!(
+                "            });\n",
+                "            let __sf_selected = __sf_ordered.into_iter().map(|(_, index)| index);\n",
+            ));
+        }
+        writeln!(out, "            let mut __sf_out = ::std::vec::Vec::with_capacity(__sf_selected.len());").unwrap();
+        if take.rows.filter.is_some() {
+            writeln!(out, "            let mut __sf_removed = vec![false; self.{storage}.len()];\n            for __sf_index in __sf_selected {{\n                __sf_removed[__sf_index] = true;\n                __sf_out.push(self.{storage}[__sf_index].clone());\n            }}\n            let mut __sf_removed = __sf_removed.into_iter();\n            self.{storage}.retain(|_| !__sf_removed.next().unwrap());").unwrap();
+        } else {
+            writeln!(out, "            __sf_out.extend(__sf_selected.map(|index| self.{storage}[index].clone()));\n            self.{storage}.clear();").unwrap();
+        }
+        out.push_str("            __sf_out\n        };\n");
     }
 
     fn delete(
@@ -903,6 +1083,7 @@ impl<'a> Emitter<'a> {
                         // Rust requires parentheses around nested comparisons.
                         ValueKind::Compute(
                             Compute::Equal(..)
+                            | Compute::NotEqual(..)
                             | Compute::Greater(..)
                             | Compute::LessEqual(..),
                         ) => parent >= Precedence::Comparison,
@@ -932,6 +1113,20 @@ impl<'a> Emitter<'a> {
                     Compute::Equal(a, b) => {
                         infix(a, b, "==", Precedence::Comparison)
                     }
+                    Compute::NotEqual(a, b) => {
+                        infix(a, b, "!=", Precedence::Comparison)
+                    }
+                    Compute::Not(value) => format!("!({})", render(value)),
+                    Compute::Some(value) => format!("Some({})", render(value)),
+                    Compute::EnumMember { enumeration, member } => {
+                        format!("{}::{}", self.ty(&Type::Named(enumeration.value)), ident(&member.value))
+                    }
+                    Compute::Add(a, b) => format!(
+                        "({}).checked_add({}).ok_or(Error::IntegerOverflow {{ span: {} }})?",
+                        render(a),
+                        render(b),
+                        span_literal(&op.span)
+                    ),
                     Compute::Greater(a, b) => {
                         infix(a, b, ">", Precedence::Comparison)
                     }
@@ -1113,6 +1308,7 @@ impl<'a> Emitter<'a> {
     fn fields(&self, id: DeclId) -> &[Spanned<Field>] {
         match &self.declarations[&id].kind {
             DeclKind::Record(fields) => fields,
+            DeclKind::Enum(_) => &[],
             DeclKind::Table(layout) => &layout.slots,
             _ => unreachable!("verified data declaration"),
         }

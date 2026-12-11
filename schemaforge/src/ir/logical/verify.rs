@@ -17,9 +17,10 @@ pub fn verify(ir: &LogicalIr) -> Result<(), Diagnostic> {
     let catalog = Catalog::new(ir.declarations.iter().map(|decl| {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
+            DeclKind::Enum(members) => DataKind::Enum(members),
             DeclKind::Opaque => DataKind::Opaque,
             DeclKind::Table(table) => DataKind::Table(&table.fields),
-            DeclKind::Proc { .. } => DataKind::Operation,
+            DeclKind::Proc { parameters, .. } => DataKind::Proc(parameters),
             DeclKind::Query {
                 parameters, result, ..
             } => DataKind::Query(parameters, result),
@@ -59,7 +60,9 @@ impl Verifier<'_> {
         decl: &Spanned<Declaration>,
     ) -> Result<(), Diagnostic> {
         match &decl.value.kind {
-            DeclKind::Record(_) | DeclKind::Opaque => Ok(()),
+            DeclKind::Record(_) | DeclKind::Enum(_) | DeclKind::Opaque => {
+                Ok(())
+            }
             DeclKind::Table(table) => {
                 self.catalog.check_unique(&table.fields, &table.unique)
             }
@@ -72,86 +75,8 @@ impl Verifier<'_> {
                 if let Some(result) = result {
                     self.catalog.valid_type(&result.value, &result.span)?;
                 }
-                let mut returns = false;
-                for stmt in &body.value {
-                    match &stmt.value {
-                        Statement::Let(local) => {
-                            self.let_binding(
-                                local,
-                                &stmt.span,
-                                &mut scope,
-                                Context::Mutable,
-                            )?;
-                        }
-                        Statement::Update { rows, fields } => {
-                            let table = &rows.source.value.table;
-                            let members =
-                                self.catalog.table(table.value, &table.span)?;
-                            self.enter_rows(&rows.source, &mut scope)?;
-                            self.filter(&rows.filter, &mut scope)?;
-                            self.initializers(
-                                members,
-                                fields,
-                                &table.span,
-                                &mut scope,
-                                Context::ReadOnly,
-                                false,
-                            )?;
-                            scope.leave_row(rows.source.value.binding.as_ref());
-                        }
-                        Statement::Delete(rows) => {
-                            self.enter_rows(&rows.source, &mut scope)?;
-                            self.filter(&rows.filter, &mut scope)?;
-                            scope.leave_row(rows.source.value.binding.as_ref());
-                        }
-                        Statement::Insert(insert) => {
-                            self.insert(insert, &mut scope)?;
-                        }
-                        Statement::BulkInsert(bulk) => {
-                            self.value(
-                                &bulk.source,
-                                &mut scope,
-                                Context::ReadOnly,
-                            )?;
-                            self.catalog.sequence_binding(
-                                &bulk.source.value.ty,
-                                &bulk.source.span,
-                                bulk.binding.as_ref(),
-                            )?;
-                            if let Some(binding) = &bulk.binding {
-                                scope.bind(binding)?;
-                            }
-                            self.insert(&bulk.insert, &mut scope)?;
-                            scope.leave_row(bulk.binding.as_ref());
-                        }
-                        Statement::Return(value) => {
-                            returns = true;
-                            match (value, result) {
-                                (Some(value), Some(result)) => {
-                                    self.value(
-                                        value,
-                                        &mut scope,
-                                        Context::Mutable,
-                                    )?;
-                                    self.catalog
-                                        .expect_type(
-                                            &result.value,
-                                            &value.value.ty,
-                                            &value.span,
-                                        )
-                                        .map_err(|err| {
-                                            err.with_related(&result.span)
-                                        })?;
-                                }
-                                (None, None) => {}
-                                _ => return Err(Diagnostic::new(
-                                    "return does not match procedure result",
-                                    &stmt.span,
-                                )),
-                            }
-                        }
-                    }
-                }
+                let returns =
+                    self.block(&body.value, result.as_ref(), &mut scope)?;
                 if result.is_some() && !returns {
                     return Err(Diagnostic::new(
                         "missing procedure return",
@@ -173,6 +98,138 @@ impl Verifier<'_> {
                     .map_err(|err| err.with_related(&result.span))
             }
         }
+    }
+
+    fn block(
+        &self,
+        statements: &[Spanned<Statement>],
+        result: Option<&Spanned<Type>>,
+        scope: &mut Scope,
+    ) -> Result<bool, Diagnostic> {
+        let mut returns = false;
+        for stmt in statements {
+            match &stmt.value {
+                Statement::If(branch) => {
+                    let value = &branch.condition;
+                    self.value(value, scope, Context::Mutable)?;
+                    self.catalog.expect_type(
+                        &Type::Scalar(Scalar::Bool),
+                        &value.value.ty,
+                        &value.span,
+                    )?;
+                    let yes =
+                        self.block(&branch.then_block.value, result, scope)?;
+                    let no = branch
+                        .else_block
+                        .as_ref()
+                        .map(|block| self.block(&block.value, result, scope))
+                        .transpose()?
+                        .unwrap_or(false);
+                    returns |= yes && no;
+                }
+                Statement::Assert(value) => {
+                    self.value(value, scope, Context::Mutable)?;
+                    self.catalog.expect_type(
+                        &Type::Scalar(Scalar::Bool),
+                        &value.value.ty,
+                        &value.span,
+                    )?;
+                }
+                Statement::Call(call) => {
+                    let parameters = self
+                        .catalog
+                        .procedure(&call.procedure, call.arguments.len())?;
+                    for (value, parameter) in
+                        call.arguments.iter().zip(parameters)
+                    {
+                        self.value(value, scope, Context::Mutable)?;
+                        self.catalog.expect_type(
+                            &parameter.value.ty.value,
+                            &value.value.ty,
+                            &value.span,
+                        )?;
+                    }
+                }
+                Statement::Let(local) => {
+                    self.let_binding(
+                        local,
+                        &stmt.span,
+                        scope,
+                        Context::Mutable,
+                    )?;
+                }
+                Statement::Update { rows, fields, .. } => {
+                    let table = &rows.source.value.table;
+                    let members =
+                        self.catalog.table(table.value, &table.span)?;
+                    self.enter_rows(&rows.source, scope)?;
+                    self.filter(&rows.filter, scope)?;
+                    self.initializers(
+                        members,
+                        fields,
+                        &table.span,
+                        scope,
+                        Context::ReadOnly,
+                        false,
+                    )?;
+                    scope.leave_row(rows.source.value.binding.as_ref());
+                }
+                Statement::Delete(rows) => {
+                    self.enter_rows(&rows.source, scope)?;
+                    self.filter(&rows.filter, scope)?;
+                    scope.leave_row(rows.source.value.binding.as_ref());
+                }
+                Statement::Insert(insert) => {
+                    self.insert(insert, scope)?;
+                }
+                Statement::BulkInsert(bulk) => {
+                    self.value(&bulk.source, scope, Context::ReadOnly)?;
+                    self.catalog.sequence_binding(
+                        &bulk.source.value.ty,
+                        &bulk.source.span,
+                        bulk.binding.as_ref(),
+                    )?;
+                    if let Some(binding) = &bulk.binding {
+                        scope.bind(binding)?;
+                    }
+                    self.insert(&bulk.insert, scope)?;
+                    scope.leave_row(bulk.binding.as_ref());
+                }
+                Statement::Return(value) => {
+                    returns = true;
+                    match (value, result) {
+                        (Some(value), Some(result)) => {
+                            self.value(value, scope, Context::Mutable)?;
+                            self.catalog
+                                .expect_type(
+                                    &result.value,
+                                    &value.value.ty,
+                                    &value.span,
+                                )
+                                .map_err(|err| {
+                                    err.with_related(&result.span)
+                                })?;
+                        }
+                        (None, None) => {}
+                        _ => {
+                            return Err(Diagnostic::new(
+                                "return does not match procedure result",
+                                &stmt.span,
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+
+        for statement in statements {
+            let id = match &statement.value {
+                Statement::Let(local) => local.id,
+                _ => continue,
+            };
+            scope.visible.remove(&id);
+        }
+        Ok(returns)
     }
 
     fn parameters(
@@ -285,6 +342,32 @@ impl Verifier<'_> {
                     |value| (&value.value.ty, &value.span),
                     &value.span,
                 )?;
+                self.catalog.expect_type(&expected, ty, &value.span)
+            }
+            ValueKind::Take(take) => {
+                if matches!(context, Context::ReadOnly) {
+                    return Err(Diagnostic::new(
+                        "take requires a mutable context",
+                        &value.span,
+                    ));
+                }
+                let source = &take.rows.source;
+                if source.value.binding.is_none() {
+                    return Err(Diagnostic::new(
+                        "take requires a row binding",
+                        &source.span,
+                    ));
+                }
+                self.enter_rows(source, scope)?;
+                self.filter(&take.rows.filter, scope)?;
+                for key in &take.order {
+                    let value = &key.value.value;
+                    self.value(value, scope, Context::ReadOnly)?;
+                    self.catalog.ordering_type(&value.value.ty, &value.span)?;
+                }
+                scope.leave_row(source.value.binding.as_ref());
+                let expected =
+                    Type::Seq(Box::new(Type::Row(source.value.table.value)));
                 self.catalog.expect_type(&expected, ty, &value.span)
             }
             ValueKind::Count(rows) => {

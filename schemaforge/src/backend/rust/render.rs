@@ -66,14 +66,15 @@ pub(super) fn construct<'a>(
 
 pub(super) fn literal(
     literal: &Literal,
-    integer_suffix: impl FnOnce() -> String,
+    rust_type: impl FnOnce() -> String,
 ) -> String {
     match literal {
         Literal::Integer(_) | Literal::NegativeInteger(_) => {
             let value = literal.integer_value().unwrap();
-            format!("{value}{}", integer_suffix())
+            format!("{value}{}", rust_type())
         }
         Literal::Bool(value) => value.to_string(),
+        Literal::None => format!("<{}>::None", rust_type()),
         Literal::Text(value) => format!("{value:?}.as_bytes().to_vec()"),
     }
 }
@@ -89,6 +90,8 @@ pub(super) const ERROR_API: &str = r#"#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     MissingValue { span: Option<(usize, usize)> },
     MissingTarget { table: &'static str, span: Option<(usize, usize)> },
+    AssertionFailed { span: Option<(usize, usize)> },
+    ExpectedOne { matches: usize, span: Option<(usize, usize)> },
     MultipleMatches { span: Option<(usize, usize)> },
     CountOverflow { span: Option<(usize, usize)> },
     IntegerOverflow { span: Option<(usize, usize)> },

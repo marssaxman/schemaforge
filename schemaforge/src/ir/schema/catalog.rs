@@ -12,10 +12,11 @@ type Span = Option<Range<usize>>;
 #[derive(Clone, Copy)]
 pub(crate) enum DataKind<'a> {
     Record(&'a [Spanned<Field>]),
+    Enum(&'a [Name]),
     Opaque,
     Table(&'a [Spanned<Field>]),
     Query(&'a [Spanned<Binding>], &'a Spanned<Type>),
-    Operation,
+    Proc(&'a [Spanned<Binding>]),
 }
 
 pub(crate) struct Entry<'a> {
@@ -68,6 +69,26 @@ impl<'a> Catalog<'a> {
     }
 
     fn check_fields(&self, entry: &Entry) -> Result<(), Diagnostic> {
+        if let DataKind::Enum(members) = entry.kind {
+            if members.is_empty() {
+                return Err(Diagnostic::new(
+                    "an enum needs a member",
+                    &entry.name.span,
+                ));
+            }
+            let mut names = HashMap::new();
+            for member in members {
+                if let Some(previous) =
+                    names.insert(&member.value, &member.span)
+                {
+                    return Err(Diagnostic::new(
+                        "duplicate enum member",
+                        &member.span,
+                    )
+                    .with_related(previous));
+                }
+            }
+        }
         let (DataKind::Record(fields) | DataKind::Table(fields)) = entry.kind
         else {
             return Ok(());
@@ -104,7 +125,18 @@ impl<'a> Catalog<'a> {
         match ty {
             Type::Scalar(_) => {}
             Type::Named(id) => {
-                self.record(*id, span)?;
+                let decl = self.lookup(*id, span)?;
+                if !matches!(decl.kind, DataKind::Record(_) | DataKind::Enum(_))
+                {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "{} is not a named value type",
+                            decl.name.value
+                        ),
+                        span,
+                    )
+                    .with_related(&decl.name.span));
+                }
             }
             Type::Opaque(id) => {
                 let decl = self.lookup(*id, span)?;
@@ -231,6 +263,51 @@ impl<'a> Catalog<'a> {
         Ok((self.lookup(owner, span)?.name, fields))
     }
 
+    pub fn enum_member(
+        &self,
+        id: &Spanned<DeclId>,
+        member: &Name,
+    ) -> Result<Type, Diagnostic> {
+        let entry = self.lookup(id.value, &id.span)?;
+        let DataKind::Enum(members) = entry.kind else {
+            return Err(Diagnostic::new("expected an enum type", &id.span));
+        };
+        if !members.iter().any(|name| name.value == member.value) {
+            return Err(Diagnostic::new(
+                format!(
+                    "unknown member {} on {}",
+                    member.value, entry.name.value
+                ),
+                &member.span,
+            )
+            .with_related(&entry.name.span));
+        }
+        Ok(Type::Named(id.value))
+    }
+
+    pub fn procedure(
+        &self,
+        id: &Spanned<DeclId>,
+        arguments: usize,
+    ) -> Result<&'a [Spanned<Binding>], Diagnostic> {
+        let entry = self.lookup(id.value, &id.span)?;
+        let DataKind::Proc(parameters) = entry.kind else {
+            return Err(Diagnostic::new("expected a procedure", &id.span)
+                .with_related(&entry.name.span));
+        };
+        if arguments != parameters.len() {
+            return Err(Diagnostic::new(
+                format!(
+                    "expected {} procedure arguments, found {arguments}",
+                    parameters.len()
+                ),
+                &id.span,
+            )
+            .with_related(&entry.name.span));
+        }
+        Ok(parameters)
+    }
+
     pub fn query(
         &self,
         id: &Spanned<DeclId>,
@@ -268,6 +345,9 @@ impl<'a> Catalog<'a> {
                 span,
             )),
             Type::Named(id) => {
+                if matches!(self.lookup(*id, span)?.kind, DataKind::Enum(_)) {
+                    return Ok(());
+                }
                 for field in self.record(*id, span)? {
                     self.equality_type(&field.value.ty.value, span)?;
                 }

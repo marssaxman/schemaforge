@@ -22,6 +22,7 @@ fn declaration(
         schema::DeclKind::Record(fields) => {
             ir::DeclKind::Record(fields.clone())
         }
+        schema::DeclKind::Enum(members) => ir::DeclKind::Enum(members.clone()),
         schema::DeclKind::Opaque => ir::DeclKind::Opaque,
         schema::DeclKind::Table(fields) => ir::DeclKind::Table(fields.clone()),
         schema::DeclKind::Proc {
@@ -31,7 +32,7 @@ fn declaration(
         } => ir::DeclKind::Proc {
             parameters: parameters.clone(),
             result: result.clone(),
-            body: with_span(body, body.value.iter().map(statement).collect()),
+            body: block(body),
         },
         schema::DeclKind::Query {
             parameters,
@@ -53,12 +54,35 @@ fn declaration(
     )
 }
 
+fn block(
+    input: &schema::Block<schema::Statement>,
+) -> schema::Block<ir::Statement> {
+    with_span(input, input.value.iter().map(statement).collect())
+}
+
 fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
     let statement = match &input.value {
         schema::Statement::Let(binding) => {
             ir::Statement::Let(let_binding(binding))
         }
-        schema::Statement::Update { rows, fields } => ir::Statement::Update {
+        schema::Statement::If(branch) => ir::Statement::If(schema::Branch {
+            condition: value(&branch.condition),
+            then_block: block(&branch.then_block),
+            else_block: branch.else_block.as_ref().map(block),
+        }),
+        schema::Statement::Assert(condition) => {
+            ir::Statement::Assert(value(condition))
+        }
+        schema::Statement::Call(call) => ir::Statement::Call(schema::Call {
+            procedure: call.procedure.clone(),
+            arguments: call.arguments.iter().map(value).collect(),
+        }),
+        schema::Statement::Update {
+            rows,
+            just_one,
+            fields,
+        } => ir::Statement::Update {
+            just_one: just_one.clone(),
             rows: lower_rows(rows),
             fields: fields.iter().map(field_value).collect(),
         },
@@ -110,6 +134,22 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                 fields: fields.iter().map(field_value).collect(),
             }
         }
+        schema::ExprKind::Take(take) => ir::ValueKind::Take(schema::Take {
+            rows: lower_rows(&take.rows),
+            order: take
+                .order
+                .iter()
+                .map(|key| {
+                    with_span(
+                        key,
+                        schema::OrderKey {
+                            value: Box::new(value(&key.value.value)),
+                            descending: key.value.descending,
+                        },
+                    )
+                })
+                .collect(),
+        }),
         schema::ExprKind::Count(rows) => ir::ValueKind::Count(lower_rows(rows)),
         schema::ExprKind::Compute(compute) => ir::ValueKind::Compute(
             compute

@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
-    Binding, BulkInsert, Compute, DeclId, ExpressionBody, Field, FieldId, Let,
-    Literal, LocalId, OrderKey, Rows, Table, Type,
+    Binding, Branch, BulkInsert, Call, Compute, DeclId, ExpressionBody, Field,
+    FieldId, Let, Literal, LocalId, OrderKey, Rows, Table, Take, Type,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +23,7 @@ pub struct Declaration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclKind {
     Record(Vec<Spanned<Field>>),
+    Enum(Vec<Name>),
     Opaque,
     Table(Table),
     Proc {
@@ -40,8 +41,12 @@ pub enum DeclKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
     Let(Let<ValueOp>),
+    If(Branch<ValueOp, Self>),
+    Assert(ValueOp),
+    Call(Call<ValueOp>),
     Update {
         rows: Rows<ValueOp>,
+        just_one: Option<Spanned<()>>,
         fields: Vec<Spanned<FieldValue>>,
     },
     Delete(Rows<ValueOp>),
@@ -69,6 +74,7 @@ pub enum ValueKind {
     Literal(Literal),
     Compute(Compute<ValueOp>),
     Count(Rows<ValueOp>),
+    Take(Take<ValueOp>),
     MaybeOne {
         input: Box<Spanned<Stream>>,
         selector: Spanned<()>,

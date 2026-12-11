@@ -44,6 +44,27 @@ fn codespan_lookup_round_trips_through_the_public_passes() {
     assert!(error.to_string().contains("slot load requires a table row"));
 }
 
+#[test]
+fn vfs_round_trips_through_the_public_passes() {
+    let mut physical =
+        round_trip(&fixture("vfs").join("virtual_files.schemaforge"));
+    let drain = physical
+        .declarations
+        .iter_mut()
+        .find(|decl| decl.value.name.value == "drain_checked")
+        .unwrap();
+    let plan::DeclKind::Proc { transactional, .. } = &mut drain.value.kind
+    else {
+        panic!("expected the drain proc");
+    };
+    assert!(*transactional);
+    *transactional = false;
+    let error = plan::parse_kdl(&plan::print_kdl(&physical)).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("editing proc requires a transaction"));
+}
+
 fn round_trip(path: &Path) -> plan::PlanIr {
     let ast =
         parse_ast_for_path(path, read(path)).expect("parse fixture source");

@@ -51,9 +51,10 @@ pub(in crate::ir) fn name(raw: &KdlNode) -> Result<Name, Error> {
 fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let mut node = Node::new(raw)?;
     let id = DeclId(id(&mut node)?);
-    let name = node.child(name)?;
+    let decl_name = node.child(name)?;
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
+        "enum" => DeclKind::Enum(node.children(name)?),
         "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {
@@ -68,7 +69,11 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
         },
         _ => return Err(node.error("unknown schema IR declaration")),
     };
-    node.finish(Declaration { id, name, kind })
+    node.finish(Declaration {
+        id,
+        name: decl_name,
+        kind,
+    })
 }
 
 fn read_type(node: &mut Node) -> Result<Type, Error> {
@@ -149,8 +154,14 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
     let mut node = Node::new(raw)?;
     let value = match node.tag {
         "let" => Statement::Let(read_let(&mut node, expression)?),
+        "if" => Statement::If(read_if(&mut node, expression, statement)?),
+        "assert" => Statement::Assert(node.child(expression)?),
+        "call" => Statement::Call(read_call(&mut node, expression)?),
         "update" => Statement::Update {
             rows: read_rows(&mut node, expression)?,
+            just_one: node.optional("just-one", |raw| {
+                Node::named(raw, "just-one")?.finish(())
+            })?,
             fields: node.children(assignment)?,
         },
         "delete" => Statement::Delete(read_rows(&mut node, expression)?),
@@ -201,6 +212,7 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
             field: node.child(|raw| reference(raw, "member", FieldId))?,
             base: Box::new(node.child(expression)?),
         },
+        "none" => ExprKind::Literal(Literal::None),
         "integer" => ExprKind::Literal(integer_literal(&mut node)?),
         "text" => ExprKind::Literal(Literal::Text(node.string()?.to_owned())),
         "bool" => ExprKind::Literal(Literal::Bool(
@@ -227,6 +239,7 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
             }
         }
         "insert" => ExprKind::Insert(insert(&mut node)?),
+        "take" => ExprKind::Take(read_take(&mut node, expression)?),
         "count" => ExprKind::Count(read_rows(&mut node, expression)?),
         _ => ExprKind::Compute(read_compute(&mut node, expression)?),
     };
@@ -316,7 +329,15 @@ pub(in crate::ir) fn read_first<V>(
     raw: &KdlNode,
     read: impl FnOnce(&KdlNode) -> Result<V, Error>,
 ) -> Result<Spanned<OrderKey<V>>, Error> {
-    let mut node = Node::named(raw, "first")?;
+    read_order_key(raw, "first", read)
+}
+
+fn read_order_key<V>(
+    raw: &KdlNode,
+    tag: &str,
+    read: impl FnOnce(&KdlNode) -> Result<V, Error>,
+) -> Result<Spanned<OrderKey<V>>, Error> {
+    let mut node = Node::named(raw, tag)?;
     let descending = match node.string()? {
         "asc" => false,
         "desc" => true,
@@ -324,6 +345,43 @@ pub(in crate::ir) fn read_first<V>(
     };
     let value = Box::new(node.child(read)?);
     node.finish(OrderKey { value, descending })
+}
+
+pub(in crate::ir) fn read_take<V>(
+    node: &mut Node,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
+) -> Result<Take<V>, Error> {
+    Ok(Take {
+        rows: read_rows(node, &read)?,
+        order: node.children(|raw| read_order_key(raw, "order-key", &read))?,
+    })
+}
+
+pub(in crate::ir) fn read_if<V, S>(
+    node: &mut Node,
+    value: impl FnOnce(&KdlNode) -> Result<V, Error>,
+    statement: impl Fn(&KdlNode) -> Result<Spanned<S>, Error>,
+) -> Result<Branch<V, S>, Error> {
+    let block = |raw: &KdlNode, tag| {
+        let mut node = Node::named(raw, tag)?;
+        let statements = node.children(&statement)?;
+        node.finish(statements)
+    };
+    Ok(Branch {
+        condition: node.child(value)?,
+        then_block: node.child(|raw| block(raw, "then"))?,
+        else_block: node.optional("else", |raw| block(raw, "else"))?,
+    })
+}
+
+pub(in crate::ir) fn read_call<V>(
+    node: &mut Node,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
+) -> Result<Call<V>, Error> {
+    Ok(Call {
+        procedure: node.child(|raw| reference(raw, "proc", DeclId))?,
+        arguments: node.children(read)?,
+    })
 }
 
 pub(in crate::ir) fn read_bulk<V, I>(
@@ -363,6 +421,20 @@ pub(in crate::ir) fn read_compute<V>(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
         ),
+        "not-equal" => Compute::NotEqual(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "add" => Compute::Add(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "not" => Compute::Not(Box::new(node.child(read)?)),
+        "some" => Compute::Some(Box::new(node.child(read)?)),
+        "enum-member" => Compute::EnumMember {
+            enumeration: node.child(|raw| reference(raw, "enum", DeclId))?,
+            member: node.child(name)?,
+        },
         "greater" => Compute::Greater(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
