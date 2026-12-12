@@ -63,6 +63,9 @@ fn block(body: &Block<Statement>) -> Result<(), Diagnostic> {
             }
             Statement::BulkInsert(bulk) => {
                 expression(&bulk.source, Context::ReadOnly)?;
+                if let Some(filter) = &bulk.filter {
+                    expression(filter, Context::ReadOnly)?;
+                }
                 fields(&bulk.insert.fields, Context::ReadOnly)?;
             }
             Statement::Return(Some(value)) => {
@@ -111,15 +114,20 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
             Ok(())
         }
         ExprKind::Select {
+            source,
             filter,
             first,
+            order,
             projection,
             ..
         } => {
+            if let SelectSource::Sequence { value, .. } = &source.value {
+                expression(value, Context::ReadOnly)?;
+            }
             if let Some(filter) = filter {
                 expression(filter, Context::ReadOnly)?;
             }
-            if let Some(key) = first {
+            for key in first.iter().chain(order) {
                 expression(&key.value.value, Context::ReadOnly)?;
             }
             expression(projection, Context::ReadOnly)

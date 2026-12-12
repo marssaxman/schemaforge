@@ -65,8 +65,11 @@ fn people_source_retains_declaration_and_use_spans() {
     else {
         panic!("expected a select");
     };
+    let schema::SelectSource::Table(scan) = &source.value else {
+        panic!("expected a table source");
+    };
     assert_eq!(
-        source.value.binding.as_ref().unwrap().value.name.span,
+        scan.binding.as_ref().unwrap().value.name.span,
         Some(after(PEOPLE, "from ", "person"))
     );
 

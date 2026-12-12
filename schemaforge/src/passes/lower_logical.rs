@@ -97,6 +97,10 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
             ir::Statement::BulkInsert(schema::BulkInsert {
                 source: value(&bulk.source),
                 binding: bulk.binding.clone(),
+                filter: bulk
+                    .filter
+                    .as_ref()
+                    .map(|filter| Box::new(value(filter))),
                 insert: insert(&bulk.insert),
             })
         }
@@ -138,19 +142,7 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
         schema::ExprKind::Take(take) => ir::ValueKind::Take(schema::Take {
             rows: lower_rows(&take.rows),
             maybe_one: take.maybe_one.clone(),
-            order: take
-                .order
-                .iter()
-                .map(|key| {
-                    with_span(
-                        key,
-                        schema::OrderKey {
-                            value: Box::new(value(&key.value.value)),
-                            descending: key.value.descending,
-                        },
-                    )
-                })
-                .collect(),
+            order: take.order.iter().map(lower_order_key).collect(),
         }),
         schema::ExprKind::ExistsRows(rows) => {
             ir::ValueKind::ExistsRows(lower_rows(rows))
@@ -166,29 +158,32 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
             filter,
             maybe_one,
             first,
+            order,
             projection,
             terminal_span,
         } => {
-            let scan = with_span(
-                source,
-                ir::Stream::Scan {
-                    table: source.value.table.clone(),
-                },
-            );
+            let (input, binding) = match &source.value {
+                schema::SelectSource::Table(scan) => (
+                    ir::Stream::Scan {
+                        table: scan.table.clone(),
+                    },
+                    scan.binding.clone(),
+                ),
+                schema::SelectSource::Sequence {
+                    value: input,
+                    binding,
+                } => (
+                    ir::Stream::Sequence(Box::new(value(input))),
+                    binding.clone(),
+                ),
+            };
             let project = Spanned {
                 value: ir::Stream::Project {
-                    input: Box::new(scan),
-                    binding: source.value.binding.clone(),
+                    input: Box::new(with_span(source, input)),
+                    binding,
                     filter: filter.as_ref().map(|item| Box::new(value(item))),
-                    first: first.as_ref().map(|key| {
-                        with_span(
-                            key,
-                            schema::OrderKey {
-                                value: Box::new(value(&key.value.value)),
-                                descending: key.value.descending,
-                            },
-                        )
-                    }),
+                    first: first.as_ref().map(lower_order_key),
+                    order: order.iter().map(lower_order_key).collect(),
                     value: Box::new(value(projection)),
                 },
                 span: terminal_span.clone(),
@@ -211,6 +206,18 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
         ir::Value {
             ty: input.value.ty.clone(),
             kind,
+        },
+    )
+}
+
+fn lower_order_key(
+    key: &Spanned<schema::OrderKey<schema::Expr>>,
+) -> Spanned<schema::OrderKey<ir::ValueOp>> {
+    with_span(
+        key,
+        schema::OrderKey {
+            value: Box::new(value(&key.value.value)),
+            descending: key.value.descending,
         },
     )
 }

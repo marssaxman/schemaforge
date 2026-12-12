@@ -32,7 +32,6 @@ struct Scope {
 struct Local {
     id: LocalId,
     name: Name,
-    ty: Option<Spanned<Type>>,
 }
 
 struct Binder<'a, 'src> {
@@ -245,7 +244,7 @@ impl Binder<'_, '_> {
             .map(|param| {
                 let name = &param.value.name;
                 let ty = self.ty(&param.value.ty)?;
-                let id = self.bind_local(&mut scope, name, Some(ty.clone()))?;
+                let id = self.bind_local(&mut scope, name)?;
                 Ok(with_span(
                     param,
                     Binding {
@@ -364,26 +363,19 @@ impl Binder<'_, '_> {
             } => {
                 let table = self.table(table_name)?;
                 let from = &from.value;
-                if from.selection != ast::Selection::default() {
+                if from.selection.order_by.is_some()
+                    || from.selection.limit.is_some()
+                {
                     return Err(unsupported(
-                        "bulk insert selection modifiers",
+                        "bulk insert order by and limit",
                         &stmt.span,
                     ));
                 }
                 let source = self.expression(&from.source, scope)?;
                 let outer = scope.locals.len();
-                let binding = from.binding.as_ref().map(|name| {
-                    let ast::ExprKind::Name(source_name) = &from.source.value else {
-                        return Err(unsupported("bulk insert aliases on non-local sources", &from.source.span));
-                    };
-                    let local = self.local(scope, source_name)?;
-                    let Some(Type::Seq(element)) = local.ty.as_ref().map(|ty| &ty.value) else {
-                        return Err(Diagnostic::new("expected a sequence with a declared element type", &from.source.span));
-                    };
-                    let ty = Spanned::new(*element.clone());
-                    let id = self.bind_local(scope, name, Some(ty.clone()))?;
-                    Ok(with_span(name, Binding { id, name: name.clone(), ty }))
-                }).transpose()?;
+                let binding =
+                    self.sequence_binding(from.binding.as_ref(), scope)?;
+                let filter = self.filter(&from.selection, scope)?;
                 let insert = Insert {
                     table: with_span(table_name, table.id),
                     fields: self.assignments(table, &record.value, scope)?,
@@ -392,6 +384,7 @@ impl Binder<'_, '_> {
                 Statement::BulkInsert(BulkInsert {
                     source,
                     binding,
+                    filter,
                     insert,
                 })
             }
@@ -412,7 +405,7 @@ impl Binder<'_, '_> {
     ) -> Result<Let<Expr<()>>, Diagnostic> {
         let annotation = local.ty.as_ref().map(|ty| self.ty(ty)).transpose()?;
         let value = self.expression(&local.value, scope)?;
-        let id = self.bind_local(scope, &local.name, annotation.clone())?;
+        let id = self.bind_local(scope, &local.name)?;
         Ok(Let {
             id,
             name: local.name.clone(),
@@ -558,8 +551,10 @@ impl Binder<'_, '_> {
                 ExprKind::Compute(match operator.value {
                     ast::BinaryOp::Eq => Compute::Equal(left, right),
                     ast::BinaryOp::Ne => Compute::NotEqual(left, right),
+                    ast::BinaryOp::In => Compute::In(left, right),
                     ast::BinaryOp::Add => Compute::Add(left, right),
                     ast::BinaryOp::Gt => Compute::Greater(left, right),
+                    ast::BinaryOp::Lt => Compute::Less(left, right),
                     ast::BinaryOp::Le => Compute::LessEqual(left, right),
                     ast::BinaryOp::Subtract => Compute::Subtract(left, right),
                     ast::BinaryOp::Or => Compute::Or(left, right),
@@ -660,14 +655,26 @@ impl Binder<'_, '_> {
         scope: &mut Scope,
     ) -> Result<ExprKind<()>, Diagnostic> {
         let from = &pipeline.from.value;
+        let outer = scope.locals.len();
+        if let ast::TerminalKind::Select { mode, value } =
+            &pipeline.terminal.value
+        {
+            let kind = self.projection(
+                &pipeline.from,
+                &pipeline.terminal.span,
+                mode.as_ref(),
+                value,
+                scope,
+            )?;
+            scope.locals.truncate(outer);
+            return Ok(kind);
+        }
         let ast::ExprKind::Name(table) = &from.source.value else {
             return Err(unsupported(
-                "a pipeline source other than a bare table",
+                "a non-table source for this terminal",
                 &from.source.span,
             ));
         };
-        let outer = scope.locals.len();
-        let uses_extremum = matches!(&pipeline.terminal.value, ast::TerminalKind::Select { mode: Some(mode), .. } if matches!(mode.value, ast::SelectMode::First | ast::SelectMode::Last));
         let takes_rows =
             matches!(pipeline.terminal.value, ast::TerminalKind::Take { .. });
         let rows = self.rows(
@@ -676,56 +683,9 @@ impl Binder<'_, '_> {
             from.binding.as_ref(),
             &from.selection,
             scope,
-            uses_extremum || takes_rows,
+            takes_rows,
         )?;
         let kind = match &pipeline.terminal.value {
-            ast::TerminalKind::Select { mode, value } => {
-                let mut first = None;
-                let maybe_one = match mode {
-                    None => None,
-                    Some(mode) if uses_extremum => {
-                        let Some([key]) = from
-                            .selection
-                            .order_by
-                            .as_ref()
-                            .map(|order| order.value.as_slice())
-                        else {
-                            return Err(unsupported(
-                                "first or last without exactly one sort key",
-                                &mode.span,
-                            ));
-                        };
-                        let mut key = self.order_key(key, scope)?;
-                        if mode.value == ast::SelectMode::Last {
-                            key.value.descending = !key.value.descending;
-                        }
-                        first = Some(key);
-                        None
-                    }
-                    Some(mode)
-                        if mode.value
-                            == ast::SelectMode::Cardinality(
-                                ast::Cardinality::MaybeOne,
-                            ) =>
-                    {
-                        Some(with_span(mode, ()))
-                    }
-                    Some(mode) => {
-                        return Err(unsupported(
-                            "this select modifier",
-                            &mode.span,
-                        ))
-                    }
-                };
-                ExprKind::Select {
-                    source: rows.source,
-                    filter: rows.filter,
-                    maybe_one,
-                    first,
-                    projection: Box::new(self.expression(value, scope)?),
-                    terminal_span: pipeline.terminal.span.clone(),
-                }
-            }
             ast::TerminalKind::Count => ExprKind::Count(rows),
             ast::TerminalKind::Exists => ExprKind::ExistsRows(rows),
             ast::TerminalKind::Take { cardinality, name } => {
@@ -767,6 +727,98 @@ impl Binder<'_, '_> {
         Ok(kind)
     }
 
+    fn projection(
+        &self,
+        from: &ast::FromPipeline,
+        terminal_span: &Option<Range<usize>>,
+        mode: Option<&Spanned<ast::SelectMode>>,
+        value: &ast::Expr,
+        scope: &mut Scope,
+    ) -> Result<ExprKind<()>, Diagnostic> {
+        let selection = &from.value.selection;
+        if let Some(limit) = &selection.limit {
+            return Err(unsupported("limit", &limit.span));
+        }
+        let alias = from.value.binding.as_ref();
+        let source = match &from.value.source.value {
+            ast::ExprKind::Name(name)
+                if self
+                    .declarations
+                    .symbols
+                    .contains_key(name.value.as_str()) =>
+            {
+                SelectSource::Table(self.scan(name, alias, scope)?)
+            }
+            _ => {
+                let value =
+                    Box::new(self.expression(&from.value.source, scope)?);
+                let binding = self.sequence_binding(alias, scope)?;
+                SelectSource::Sequence { value, binding }
+            }
+        };
+        let filter = self.filter(selection, scope)?;
+        let mut order = selection
+            .order_by
+            .iter()
+            .flat_map(|keys| &keys.value)
+            .map(|key| self.order_key(key, scope))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut first = None;
+        let mut maybe_one = None;
+        if let Some(mode) = mode {
+            match mode.value {
+                ast::SelectMode::First | ast::SelectMode::Last => {
+                    if order.len() != 1 {
+                        return Err(unsupported(
+                            "first or last without exactly one sort key",
+                            &mode.span,
+                        ));
+                    }
+                    let mut key = order.pop().unwrap();
+                    if mode.value == ast::SelectMode::Last {
+                        key.value.descending = !key.value.descending;
+                    }
+                    first = Some(key);
+                }
+                ast::SelectMode::Cardinality(ast::Cardinality::MaybeOne) => {
+                    maybe_one = Some(with_span(mode, ()));
+                }
+                _ => {
+                    return Err(unsupported("this select modifier", &mode.span))
+                }
+            }
+        }
+        Ok(ExprKind::Select {
+            source: Box::new(with_span(from, source)),
+            filter,
+            maybe_one,
+            first,
+            order,
+            projection: Box::new(self.expression(value, scope)?),
+            terminal_span: terminal_span.clone(),
+        })
+    }
+
+    fn sequence_binding(
+        &self,
+        alias: Option<&Name>,
+        scope: &mut Scope,
+    ) -> Result<Option<Spanned<Binding<()>>>, Diagnostic> {
+        alias
+            .map(|name| {
+                let id = self.bind_local(scope, name)?;
+                Ok(with_span(
+                    name,
+                    Binding {
+                        id,
+                        name: name.clone(),
+                        ty: Spanned::new(()),
+                    },
+                ))
+            })
+            .transpose()
+    }
+
     fn order_key(
         &self,
         key: &Spanned<ast::SortKeyData>,
@@ -799,12 +851,25 @@ impl Binder<'_, '_> {
         {
             return Err(unsupported("order by and limit", &span.span));
         }
+        let source = self.scan(table, alias, scope)?;
+        Ok(Rows {
+            source: Box::new(with_span(span, source)),
+            filter: self.filter(selection, scope)?,
+        })
+    }
+
+    fn scan(
+        &self,
+        table: &Name,
+        alias: Option<&Name>,
+        scope: &mut Scope,
+    ) -> Result<Scan, Diagnostic> {
         let table = with_span(table, self.table(table)?.id);
         let binding = alias
             .map(|name| {
+                let id = self.bind_local(scope, name)?;
                 let ty = Spanned::new(Type::Row(table.value));
-                let id = self.bind_local(scope, name, Some(ty.clone()))?;
-                Ok::<_, Diagnostic>(with_span(
+                Ok(with_span(
                     name,
                     Binding {
                         id,
@@ -814,15 +879,19 @@ impl Binder<'_, '_> {
                 ))
             })
             .transpose()?;
-        let filter = selection
+        Ok(Scan { table, binding })
+    }
+
+    fn filter(
+        &self,
+        selection: &ast::Selection,
+        scope: &mut Scope,
+    ) -> Result<Option<Box<Expr<()>>>, Diagnostic> {
+        selection
             .filter
             .as_ref()
             .map(|value| self.expression(value, scope).map(Box::new))
-            .transpose()?;
-        Ok(Rows {
-            source: Box::new(with_span(span, Scan { table, binding })),
-            filter,
-        })
+            .transpose()
     }
 
     fn insert(
@@ -907,7 +976,6 @@ impl Binder<'_, '_> {
         &self,
         scope: &mut Scope,
         name: &Name,
-        ty: Option<Spanned<Type>>,
     ) -> Result<LocalId, Diagnostic> {
         if predeclared(&name.value) {
             return Err(Diagnostic::new(
@@ -942,7 +1010,6 @@ impl Binder<'_, '_> {
         scope.locals.push(Local {
             id,
             name: name.clone(),
-            ty,
         });
         Ok(id)
     }
@@ -1045,6 +1112,7 @@ fn fold_binary_literals(
     {
         return Ok(match operator {
             ast::BinaryOp::Gt => Some(Literal::Bool(a > b)),
+            ast::BinaryOp::Lt => Some(Literal::Bool(a < b)),
             ast::BinaryOp::Le => Some(Literal::Bool(a <= b)),
             _ => None,
         });
@@ -1054,6 +1122,7 @@ fn fold_binary_literals(
     };
     match operator {
         ast::BinaryOp::Gt => Ok(Some(Literal::Bool(a > b))),
+        ast::BinaryOp::Lt => Ok(Some(Literal::Bool(a < b))),
         ast::BinaryOp::Le => Ok(Some(Literal::Bool(a <= b))),
         ast::BinaryOp::Subtract | ast::BinaryOp::Add => {
             let result = if operator == ast::BinaryOp::Add {

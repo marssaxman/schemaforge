@@ -130,10 +130,10 @@ pub struct Field {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Binding {
+pub struct Binding<T = Type> {
     pub id: LocalId,
     pub name: Name,
-    pub ty: Spanned<Type>,
+    pub ty: Spanned<T>,
 }
 
 pub type Unique<K> = Spanned<Vec<Spanned<K>>>;
@@ -204,16 +204,27 @@ impl<V> Take<V> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BulkInsert<V, I> {
+pub struct BulkInsert<V, I, T = Type> {
     pub source: V,
-    pub binding: Option<Spanned<Binding>>,
+    pub binding: Option<Spanned<Binding<T>>>,
+    pub filter: Option<Box<V>>,
     pub insert: I,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelectSource<V, T = Type> {
+    Table(Scan),
+    Sequence {
+        value: Box<V>,
+        binding: Option<Spanned<Binding<T>>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Compute<V> {
     Equal(Box<V>, Box<V>),
     NotEqual(Box<V>, Box<V>),
+    In(Box<V>, Box<V>),
     Add(Box<V>, Box<V>),
     Not(Box<V>),
     Some(Box<V>),
@@ -222,6 +233,7 @@ pub enum Compute<V> {
         member: Name,
     },
     Greater(Box<V>, Box<V>),
+    Less(Box<V>, Box<V>),
     LessEqual(Box<V>, Box<V>),
     Subtract(Box<V>, Box<V>),
     Or(Box<V>, Box<V>),
@@ -247,6 +259,7 @@ impl<V> Compute<V> {
             Self::NotEqual(a, b) => {
                 Compute::NotEqual(Box::new(map(a)?), Box::new(map(b)?))
             }
+            Self::In(a, b) => Compute::In(Box::new(map(a)?), Box::new(map(b)?)),
             Self::Add(a, b) => {
                 Compute::Add(Box::new(map(a)?), Box::new(map(b)?))
             }
@@ -261,6 +274,9 @@ impl<V> Compute<V> {
             },
             Self::Greater(a, b) => {
                 Compute::Greater(Box::new(map(a)?), Box::new(map(b)?))
+            }
+            Self::Less(a, b) => {
+                Compute::Less(Box::new(map(a)?), Box::new(map(b)?))
             }
             Self::LessEqual(a, b) => {
                 Compute::LessEqual(Box::new(map(a)?), Box::new(map(b)?))
@@ -293,8 +309,10 @@ impl<V> Compute<V> {
         match self {
             Self::Equal(a, b)
             | Self::NotEqual(a, b)
+            | Self::In(a, b)
             | Self::Add(a, b)
             | Self::Greater(a, b)
+            | Self::Less(a, b)
             | Self::LessEqual(a, b)
             | Self::Subtract(a, b)
             | Self::And(a, b)
@@ -317,7 +335,7 @@ pub enum Statement<T: ExpressionType = Type> {
     Assert(Expr<T>),
     Call(Call<Expr<T>>),
     Insert(Insert<T>),
-    BulkInsert(BulkInsert<Expr<T>, Insert<T>>),
+    BulkInsert(BulkInsert<Expr<T>, Insert<T>, T>),
     Update {
         rows: Rows<Expr<T>>,
         just_one: Option<Spanned<()>>,
@@ -353,10 +371,11 @@ pub enum ExprKind<T: ExpressionType = Type> {
         fields: Vec<Spanned<Assignment<T>>>,
     },
     Select {
-        source: Box<Spanned<Scan>>,
+        source: Box<Spanned<SelectSource<Expr<T>, T>>>,
         filter: Option<Box<Expr<T>>>,
         maybe_one: Option<Spanned<()>>,
         first: Option<Spanned<OrderKey<Expr<T>>>>,
+        order: Vec<Spanned<OrderKey<Expr<T>>>>,
         projection: Box<Expr<T>>,
         terminal_span: Option<Range<usize>>,
     },

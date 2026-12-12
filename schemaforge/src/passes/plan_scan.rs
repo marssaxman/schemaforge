@@ -192,6 +192,7 @@ impl Planner {
                 plan::Statement::BulkInsert(BulkInsert {
                     source: self.value(&bulk.source)?,
                     binding: bulk.binding.clone(),
+                    filter: self.filter(&bulk.filter)?,
                     insert: self.append(&bulk.insert)?,
                 })
             }
@@ -218,15 +219,7 @@ impl Planner {
             order: take
                 .order
                 .iter()
-                .map(|key| {
-                    Ok(at(
-                        key,
-                        OrderKey {
-                            value: Box::new(self.value(&key.value.value)?),
-                            descending: key.value.descending,
-                        },
-                    ))
-                })
+                .map(|key| self.order_key(key))
                 .collect::<Result<_, Diagnostic>>()?,
         })
     }
@@ -309,6 +302,7 @@ impl Planner {
             binding,
             filter,
             first,
+            order,
             value,
         } = &stream.value
         else {
@@ -317,16 +311,22 @@ impl Planner {
                 &stream.span,
             ));
         };
-        let logical::Stream::Scan { table } = &input.value else {
-            return Err(Diagnostic::new("the vector scan planner requires a table scan as projection input", &input.span));
+        let source = match &input.value {
+            logical::Stream::Scan { table } => {
+                plan::ScanSource::Table(table.clone())
+            }
+            logical::Stream::Sequence(value) => {
+                plan::ScanSource::Sequence(Box::new(self.value(value)?))
+            }
+            _ => {
+                return Err(Diagnostic::new(
+                    "projection requires a table or sequence source",
+                    &input.span,
+                ))
+            }
         };
         Ok(plan::ValueKind::VectorScan {
-            source: at(
-                input.as_ref(),
-                plan::ScanSource {
-                    table: table.clone(),
-                },
-            ),
+            source: at(input.as_ref(), source),
             projection: Box::new(at(
                 stream,
                 plan::Projection {
@@ -335,22 +335,29 @@ impl Planner {
                     maybe_one,
                     first: first
                         .as_ref()
-                        .map(|key| {
-                            Ok(at(
-                                key,
-                                OrderKey {
-                                    value: Box::new(
-                                        self.value(&key.value.value)?,
-                                    ),
-                                    descending: key.value.descending,
-                                },
-                            ))
-                        })
+                        .map(|key| self.order_key(key))
                         .transpose()?,
+                    order: order
+                        .iter()
+                        .map(|key| self.order_key(key))
+                        .collect::<Result<_, _>>()?,
                     value: self.value(value)?,
                 },
             )),
         })
+    }
+
+    fn order_key(
+        &self,
+        key: &Spanned<OrderKey<logical::ValueOp>>,
+    ) -> Result<Spanned<OrderKey<plan::ValueOp>>, Diagnostic> {
+        Ok(at(
+            key,
+            OrderKey {
+                value: Box::new(self.value(&key.value.value)?),
+                descending: key.value.descending,
+            },
+        ))
     }
 
     fn rows(

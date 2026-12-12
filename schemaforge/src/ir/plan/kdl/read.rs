@@ -9,7 +9,7 @@ use crate::ir::schema::kdl::read::{
     table,
 };
 use crate::ir::schema::kdl::read::{
-    read_bulk, read_expression_body, read_first,
+    read_bulk, read_expression_body, read_first, read_order,
 };
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId, Take};
 use crate::Error;
@@ -187,8 +187,15 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
 
 fn scan_source(raw: &KdlNode) -> Result<Spanned<ScanSource>, Error> {
     let mut node = Node::named(raw, "source")?;
-    let table = node.child(table)?;
-    node.finish(ScanSource { table })
+    let source = if let Some(value) = node
+        .optional("sequence-source", |raw| {
+            wrapper(raw, "sequence-source", value)
+        })? {
+        ScanSource::Sequence(Box::new(value))
+    } else {
+        ScanSource::Table(node.child(table)?)
+    };
+    node.finish(source)
 }
 
 fn projection(raw: &KdlNode) -> Result<Spanned<Projection>, Error> {
@@ -197,12 +204,14 @@ fn projection(raw: &KdlNode) -> Result<Spanned<Projection>, Error> {
     let filter = read_filter(&mut node, value)?;
     let maybe_one = node.optional("maybe-one", read_selector)?;
     let first = node.optional("first", |raw| read_first(raw, value))?;
+    let order = read_order(&mut node, value)?;
     let value = node.child(value)?;
     node.finish(Projection {
         binding,
         filter,
         maybe_one,
         first,
+        order,
         value,
     })
 }

@@ -34,6 +34,11 @@ fn leveldb_pins_keep_replaced_entries_alive() {
 }
 
 #[test]
+fn imgui_preserves_selection_order_across_display_changes() {
+    build_and_run_host("imgui", "selection", "schemaforge");
+}
+
+#[test]
 fn identity_removal_checks_and_rolls_back_incoming_references() {
     build_and_run_host("reference_edits", "reference_edits", "schemaforge");
 }

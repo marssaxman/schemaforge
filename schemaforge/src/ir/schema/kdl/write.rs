@@ -205,14 +205,35 @@ fn expression(value: &Expr) -> KdlNode {
             filter,
             maybe_one,
             first,
+            order,
             projection,
             terminal_span,
         } => {
-            children.push(scan(source));
+            children.push(match &source.value {
+                SelectSource::Table(table) => {
+                    write_scan(table, source.span.as_ref())
+                }
+                SelectSource::Sequence {
+                    value,
+                    binding: alias,
+                } => with_span(
+                    node(
+                        "from",
+                        once(node("sequence-source", [expression(value)]))
+                            .chain(alias.iter().map(binding)),
+                    ),
+                    source.span.as_ref(),
+                ),
+            });
             children.extend(write_filter(filter, expression));
             children.extend(maybe_one.iter().map(write_selector));
             children
                 .extend(first.iter().map(|key| write_first(key, expression)));
+            children.extend(
+                order
+                    .iter()
+                    .map(|key| write_order_key(key, "order-key", expression)),
+            );
             children.push(with_span(
                 node("projection", [expression(projection)]),
                 terminal_span.as_ref(),
@@ -245,13 +266,16 @@ fn expression(value: &Expr) -> KdlNode {
 }
 
 fn scan(value: &Spanned<Scan>) -> KdlNode {
-    let scan = &value.value;
+    write_scan(&value.value, value.span.as_ref())
+}
+
+fn write_scan(scan: &Scan, span: Option<&std::ops::Range<usize>>) -> KdlNode {
     with_span(
         node(
             "from",
             once(table(&scan.table)).chain(scan.binding.iter().map(binding)),
         ),
-        value.span.as_ref(),
+        span,
     )
 }
 
@@ -335,7 +359,7 @@ pub(in crate::ir) fn write_first<V>(
     write_order_key(key, "first", write)
 }
 
-fn write_order_key<V>(
+pub(in crate::ir) fn write_order_key<V>(
     key: &Spanned<OrderKey<V>>,
     tag: &str,
     write: impl FnOnce(&V) -> KdlNode,
@@ -391,12 +415,13 @@ pub(in crate::ir) fn write_call<V>(
     node("call", once(proc).chain(call.arguments.iter().map(value)))
 }
 
-pub(in crate::ir) fn write_bulk_source<V, I>(
-    bulk: &BulkInsert<V, I>,
-    write: impl FnOnce(&V) -> KdlNode,
-) -> impl Iterator<Item = KdlNode> + '_ {
+pub(in crate::ir) fn write_bulk_source<'a, V, I>(
+    bulk: &'a BulkInsert<V, I>,
+    write: impl Fn(&V) -> KdlNode + 'a,
+) -> impl Iterator<Item = KdlNode> + 'a {
     once(node("source", [write(&bulk.source)]))
         .chain(bulk.binding.iter().map(binding))
+        .chain(write_filter(&bulk.filter, write))
 }
 
 pub(in crate::ir) fn compute_parts<V>(
@@ -411,6 +436,8 @@ pub(in crate::ir) fn compute_parts<V>(
         Compute::Some(..) => "some",
         Compute::EnumMember { .. } => "enum-member",
         Compute::Greater(..) => "greater",
+        Compute::Less(..) => "less",
+        Compute::In(..) => "in",
         Compute::LessEqual(..) => "less-equal",
         Compute::Subtract(..) => "subtract",
         Compute::Or(..) => "or",

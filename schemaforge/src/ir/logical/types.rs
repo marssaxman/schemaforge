@@ -97,11 +97,13 @@ pub enum Stream {
     Scan {
         table: Spanned<DeclId>,
     },
+    Sequence(Box<ValueOp>),
     Project {
         input: Box<Spanned<Stream>>,
         binding: Option<Spanned<Binding>>,
         filter: Option<Box<ValueOp>>,
         first: Option<Spanned<OrderKey<ValueOp>>>,
+        order: Vec<Spanned<OrderKey<ValueOp>>>,
         value: Box<ValueOp>,
     },
 }

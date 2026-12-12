@@ -10,7 +10,7 @@ use crate::ir::schema::kdl::write::{
     write_literal, write_rows, write_selector, write_table, write_take,
 };
 use crate::ir::schema::kdl::write::{
-    write_bulk_source, write_expression_body, write_first,
+    write_bulk_source, write_expression_body, write_first, write_order_key,
 };
 
 use super::super::types::*;
@@ -186,11 +186,13 @@ fn value(op: &ValueOp) -> KdlNode {
 fn stream(op: &Spanned<Stream>) -> KdlNode {
     let stream = match &op.value {
         Stream::Scan { table: source } => node("scan", [table(source)]),
+        Stream::Sequence(input) => node("sequence-source", [value(input)]),
         Stream::Project {
             input,
             binding: alias,
             filter,
             first,
+            order,
             value: output,
         } => node(
             "project",
@@ -198,6 +200,11 @@ fn stream(op: &Spanned<Stream>) -> KdlNode {
                 .chain(alias.iter().map(binding))
                 .chain(write_filter(filter, value))
                 .chain(first.iter().map(|key| write_first(key, value)))
+                .chain(
+                    order
+                        .iter()
+                        .map(|key| write_order_key(key, "order-key", value)),
+                )
                 .chain(once(value(output))),
         ),
     };

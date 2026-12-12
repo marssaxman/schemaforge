@@ -9,7 +9,7 @@ use crate::ir::schema::kdl::read::{
     table,
 };
 use crate::ir::schema::kdl::read::{
-    read_bulk, read_expression_body, read_first,
+    read_bulk, read_expression_body, read_first, read_order,
 };
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId};
 use crate::Error;
@@ -159,11 +159,13 @@ fn stream(raw: &KdlNode) -> Result<Spanned<Stream>, Error> {
         "scan" => Stream::Scan {
             table: node.child(table)?,
         },
+        "sequence-source" => Stream::Sequence(Box::new(node.child(value)?)),
         "project" => Stream::Project {
             input: Box::new(node.child(stream)?),
             binding: node.optional("binding", binding)?,
             filter: read_filter(&mut node, value)?,
             first: node.optional("first", |raw| read_first(raw, value))?,
+            order: read_order(&mut node, value)?,
             value: Box::new(node.child(value)?),
         },
         _ => return Err(node.error("unknown logical stream")),

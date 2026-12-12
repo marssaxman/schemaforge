@@ -1,0 +1,66 @@
+// Candidate based on docs/case-studies/imgui.md.
+dialect 1;
+schema selection;
+
+// The host expands display ranges into asset edits in request and traversal
+// order. ordinal is the zero-based position in that expanded batch.
+type SelectionEdit = { asset: i64, selecting: bool, ordinal: u64 };
+
+table Selected {
+  asset: i64,
+  ticket: u64,
+  unique (asset),
+  unique (ticket),
+}
+
+query contains(asset: i64) -> optional<i64> {
+  from selected in Selected
+  where selected.asset == asset
+  select maybe_one selected.asset
+}
+
+query selection_order() -> seq<i64> {
+  from selected in Selected
+  order by selected.ticket asc
+  select selected.asset
+}
+
+query last_ticket() -> optional<u64> {
+  from selected in Selected
+  order by selected.ticket
+  select last selected.ticket
+}
+
+proc apply(edits: seq<SelectionEdit>) {
+  let cleared_assets =
+    from edit in edits
+    where not edit.selecting
+    select edit.asset;
+  delete selected in Selected where selected.asset in cleared_assets;
+
+  // Only selects after the last deselect for their asset can survive.
+  let survivors =
+    from edit in edits
+    where edit.selecting and not (exists (
+      from clearing in edits
+      where clearing.asset == edit.asset and not clearing.selecting
+            and clearing.ordinal > edit.ordinal
+      select clearing.ordinal
+    ))
+    select edit;
+
+  let retained = from selected in Selected select selected.asset;
+  let highest = last_ticket();
+  insert Selected
+    from edit in survivors
+    where not (edit.asset in retained) and not (exists (
+      from earlier in survivors
+      where earlier.asset == edit.asset and earlier.ordinal < edit.ordinal
+      select earlier.ordinal
+    ))
+    values {
+      asset = edit.asset,
+      ticket = if (exists highest) then require highest + 1 + edit.ordinal
+               else edit.ordinal,
+    };
+}

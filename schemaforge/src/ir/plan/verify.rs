@@ -238,6 +238,7 @@ impl Verifier<'_> {
                     if let Some(binding) = &bulk.binding {
                         scope.bind(binding)?;
                     }
+                    self.filter(&bulk.filter, scope)?;
                     self.append(&bulk.insert, scope)?;
                     scope.leave_row(bulk.binding.as_ref());
                 }
@@ -589,24 +590,39 @@ impl Verifier<'_> {
                 )
             }
             ValueKind::VectorScan { source, projection } => {
-                let table = &source.value.table;
-                self.catalog.table(table.value, &table.span)?;
+                let element = match &source.value {
+                    ScanSource::Table(table) => {
+                        self.catalog.table(table.value, &table.span)?;
+                        Type::Row(table.value)
+                    }
+                    ScanSource::Sequence(input) => {
+                        self.value(input, scope)?;
+                        self.catalog
+                            .sequence_element(&input.value.ty, &input.span)?
+                            .clone()
+                    }
+                };
                 if let Some(binding) = &projection.value.binding {
                     self.catalog.expect_type(
-                        &Type::Row(table.value),
+                        &element,
                         &binding.value.ty.value,
                         &binding.span,
                     )?;
                     scope.bind(binding)?;
                 }
                 self.filter(&projection.value.filter, scope)?;
-                if let Some(key) = &projection.value.first {
-                    if projection.value.maybe_one.is_some() {
-                        return Err(Diagnostic::new(
-                            "scan cannot combine first and maybe-one",
-                            &key.span,
-                        ));
-                    }
+                if projection.value.first.is_some()
+                    && (projection.value.maybe_one.is_some()
+                        || !projection.value.order.is_empty())
+                {
+                    return Err(Diagnostic::new(
+                        "first cannot combine with maybe-one or separate sort keys",
+                        &projection.span,
+                    ));
+                }
+                for key in
+                    projection.value.first.iter().chain(&projection.value.order)
+                {
                     self.value(&key.value.value, scope)?;
                     self.catalog.ordering_type(
                         &key.value.value.value.ty,

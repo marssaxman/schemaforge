@@ -380,16 +380,22 @@ impl<'a> Catalog<'a> {
         span: &Span,
         binding: Option<&Spanned<Binding>>,
     ) -> Result<(), Diagnostic> {
-        let Type::Seq(element) = ty else {
-            return Err(Diagnostic::new(
-                "bulk insert source must be a sequence",
-                span,
-            ));
-        };
+        let element = self.sequence_element(ty, span)?;
         if let Some(binding) = binding {
             self.expect_type(element, &binding.value.ty.value, &binding.span)?;
         }
         Ok(())
+    }
+
+    pub fn sequence_element<'ty>(
+        &self,
+        ty: &'ty Type,
+        span: &Span,
+    ) -> Result<&'ty Type, Diagnostic> {
+        match ty {
+            Type::Seq(element) => Ok(element),
+            _ => Err(Diagnostic::new("expected a sequence", span)),
+        }
     }
 
     pub fn check_unique(

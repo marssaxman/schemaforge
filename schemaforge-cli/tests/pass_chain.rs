@@ -70,6 +70,11 @@ fn leveldb_round_trips_through_the_public_passes() {
     round_trip(&fixture("leveldb").join("cache.schemaforge"));
 }
 
+#[test]
+fn imgui_round_trips_through_the_public_passes() {
+    round_trip(&fixture("imgui").join("selection.schemaforge"));
+}
+
 fn round_trip(path: &Path) -> plan::PlanIr {
     let ast =
         parse_ast_for_path(path, read(path)).expect("parse fixture source");

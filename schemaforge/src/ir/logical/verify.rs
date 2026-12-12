@@ -192,6 +192,7 @@ impl Verifier<'_> {
                     if let Some(binding) = &bulk.binding {
                         scope.bind(binding)?;
                     }
+                    self.filter(&bulk.filter, scope)?;
                     self.insert(&bulk.insert, scope)?;
                     scope.leave_row(bulk.binding.as_ref());
                 }
@@ -491,11 +492,25 @@ impl Verifier<'_> {
                 self.catalog.table(table.value, &table.span)?;
                 Ok(Type::Row(table.value))
             }
+            Stream::Sequence(input) => {
+                if ordered {
+                    return Err(Diagnostic::new(
+                        "first requires a projection",
+                        &stream.span,
+                    ));
+                }
+                self.value(input, scope, Context::ReadOnly)?;
+                Ok(self
+                    .catalog
+                    .sequence_element(&input.value.ty, &input.span)?
+                    .clone())
+            }
             Stream::Project {
                 input,
                 binding,
                 filter,
                 first,
+                order,
                 value,
             } => {
                 let element = self.stream(input, scope, false)?;
@@ -508,13 +523,15 @@ impl Verifier<'_> {
                     scope.bind(binding)?;
                 }
                 self.filter(filter, scope)?;
-                if ordered != first.is_some() {
+                if ordered != first.is_some()
+                    || (first.is_some() && !order.is_empty())
+                {
                     return Err(Diagnostic::new(
-                        "an ordered projection requires first",
+                        "first requires its own sort key",
                         &stream.span,
                     ));
                 }
-                if let Some(key) = first {
+                for key in first.iter().chain(order) {
                     self.value(&key.value.value, scope, Context::ReadOnly)?;
                     self.catalog.ordering_type(
                         &key.value.value.value.ty,

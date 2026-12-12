@@ -130,8 +130,9 @@ pub enum ValueKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScanSource {
-    pub table: Spanned<DeclId>,
+pub enum ScanSource {
+    Table(Spanned<DeclId>),
+    Sequence(Box<ValueOp>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,6 +141,7 @@ pub struct Projection {
     pub filter: Option<Box<ValueOp>>,
     pub maybe_one: Option<Spanned<()>>,
     pub first: Option<Spanned<OrderKey<ValueOp>>>,
+    pub order: Vec<Spanned<OrderKey<ValueOp>>>,
     pub value: ValueOp,
 }
 

@@ -10,7 +10,7 @@ use crate::ir::schema::kdl::write::{
     write_literal, write_rows, write_selector, write_take, write_unique,
 };
 use crate::ir::schema::kdl::write::{
-    write_bulk_source, write_expression_body, write_first,
+    write_bulk_source, write_expression_body, write_first, write_order_key,
 };
 use crate::ir::schema::Take;
 
@@ -229,7 +229,15 @@ fn value(op: &ValueOp) -> KdlNode {
             projection: body,
         } => {
             children.push(with_span(
-                node("source", [table(&source.value.table)]),
+                node(
+                    "source",
+                    [match &source.value {
+                        ScanSource::Table(id) => table(id),
+                        ScanSource::Sequence(input) => {
+                            node("sequence-source", [value(input)])
+                        }
+                    }],
+                ),
                 source.span.as_ref(),
             ));
             children.push(projection(body));
@@ -248,6 +256,12 @@ fn projection(body: &Spanned<Projection>) -> KdlNode {
         .chain(write_filter(&body.value.filter, value))
         .chain(body.value.maybe_one.iter().map(write_selector))
         .chain(body.value.first.iter().map(|key| write_first(key, value)))
+        .chain(
+            body.value
+                .order
+                .iter()
+                .map(|key| write_order_key(key, "order-key", value)),
+        )
         .chain(once(value(&body.value.value)));
     with_span(node("projection", children), body.span.as_ref())
 }

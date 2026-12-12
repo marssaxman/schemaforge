@@ -8,8 +8,8 @@ use crate::ir::plan::{
     self, DeclKind, Declaration, Statement, ValueKind, ValueOp,
 };
 use crate::ir::schema::{
-    Binding, Compute, DeclId, Diagnostic, Field, Let, LocalId, Rows, Scalar,
-    Take, Type,
+    Binding, Compute, DeclId, Diagnostic, Field, Let, LocalId, OrderKey, Rows,
+    Scalar, Take, Type,
 };
 
 use super::names::{
@@ -510,16 +510,34 @@ impl<'a> Emitter<'a> {
                     let table = bulk.insert.table.value;
                     let source =
                         self.value(&bulk.source, parameters, "        ");
-                    let binding = bulk.binding.as_ref().map_or_else(
-                        || "_".into(),
-                        |binding| binding_name(binding.value.id),
+                    let binding = bulk.binding.as_ref();
+                    writeln!(out, "        let __sf_input = {source};")
+                        .unwrap();
+                    self.select_indices(
+                        out,
+                        "__sf_input",
+                        binding,
+                        bulk.filter.as_deref(),
+                        parameters,
+                        "        ",
                     );
                     let row = self.insert_row(
                         &bulk.insert,
                         parameters,
                         "            ",
                     );
-                    writeln!(out, "        let mut __sf_batch = ::std::vec::Vec::new();\n        for {binding} in {source} {{\n            __sf_batch.push({row});\n        }}").unwrap();
+                    writeln!(out, "        let mut __sf_batch = ::std::vec::Vec::with_capacity(__sf_selected.len());\n        for __sf_index in __sf_selected {{").unwrap();
+                    Self::bind_index(
+                        out,
+                        "__sf_input",
+                        binding,
+                        "            ",
+                    );
+                    writeln!(
+                        out,
+                        "            __sf_batch.push({row});\n        }}"
+                    )
+                    .unwrap();
                     let checks = self.stored_reference_checks(
                         table,
                         &stmt.span,
@@ -781,7 +799,7 @@ impl<'a> Emitter<'a> {
         out.push_str("        {\n");
         self.select_indices(
             out,
-            table,
+            &format!("self.{storage}"),
             rows.source.value.binding.as_ref(),
             rows.filter.as_deref(),
             parameters,
@@ -796,7 +814,7 @@ impl<'a> Emitter<'a> {
         out.push_str("            for __sf_index in __sf_selected {\n");
         Self::bind_index(
             out,
-            table,
+            &format!("self.{storage}"),
             rows.source.value.binding.as_ref(),
             "                ",
         );
@@ -843,67 +861,24 @@ impl<'a> Emitter<'a> {
         let take = &input.value;
         let source = &take.rows.source.value;
         let table = source.table.value;
+        let storage = format!("self.{}", table_name(table));
         writeln!(out, "        let {result} = {{").unwrap();
         self.select_indices(
             out,
-            table,
+            &storage,
             source.binding.as_ref(),
             take.rows.filter.as_deref(),
             parameters,
             "            ",
         );
-        if !take.order.is_empty() {
-            out.push_str(concat!(
-                "            let mut __sf_ordered = ::std::vec::Vec::with_capacity(__sf_selected.len());\n",
-                "            for __sf_index in __sf_selected {\n",
-            ));
-            Self::bind_index(
-                out,
-                table,
-                source.binding.as_ref(),
-                "                ",
-            );
-            out.push_str("                let __sf_keys = (\n");
-            for key in &take.order {
-                let value = self.value(
-                    &key.value.value,
-                    parameters,
-                    "                    ",
-                );
-                writeln!(out, "                    {value},").unwrap();
-            }
-            out.push_str(concat!(
-                "                );\n",
-                "                __sf_ordered.push((__sf_keys, __sf_index));\n",
-                "            }\n",
-                "            __sf_ordered.sort_by(|(left, _), (right, _)| {\n",
-            ));
-            let comparisons = take
-                .order
-                .iter()
-                .enumerate()
-                .map(|(index, key)| {
-                    let (first, second) = if key.value.descending {
-                        ("right", "left")
-                    } else {
-                        ("left", "right")
-                    };
-                    format!("{first}.{index}.cmp(&{second}.{index})")
-                })
-                .collect::<Vec<_>>();
-            writeln!(out, "                {}", comparisons[0]).unwrap();
-            for comparison in &comparisons[1..] {
-                writeln!(
-                    out,
-                    "                    .then_with(|| {comparison})"
-                )
-                .unwrap();
-            }
-            out.push_str(concat!(
-                "            });\n",
-                "            let __sf_selected = __sf_ordered.into_iter().map(|(_, index)| index);\n",
-            ));
-        }
+        self.order_indices(
+            out,
+            &storage,
+            source.binding.as_ref(),
+            &take.order,
+            parameters,
+            "            ",
+        );
         if let Some(selector) = &take.maybe_one {
             writeln!(out, "            if __sf_selected.len() > 1 {{\n                return Err(Error::MultipleMatches {{ span: {} }});\n            }}", span_literal(&selector.span)).unwrap();
         }
@@ -937,7 +912,7 @@ impl<'a> Emitter<'a> {
         out.push_str("        {\n");
         self.select_indices(
             out,
-            table,
+            &format!("self.{}", table_name(table)),
             source.binding.as_ref(),
             rows.filter.as_deref(),
             parameters,
@@ -1036,17 +1011,22 @@ impl<'a> Emitter<'a> {
     fn select_indices(
         &self,
         out: &mut String,
-        table: DeclId,
+        storage: &str,
         binding: Option<&Spanned<Binding>>,
         filter: Option<&ValueOp>,
         parameters: &[Spanned<Binding>],
         indent: &str,
     ) {
-        let storage = table_name(table);
         if let Some(filter) = filter {
             let row = binding.map_or_else(
                 || "_".into(),
-                |binding| binding_name(binding.value.id),
+                |binding| {
+                    format!(
+                        "{}{}",
+                        copy_binding_prefix(binding),
+                        binding_name(binding.value.id)
+                    )
+                },
             );
             let nested = format!("{indent}    ");
             writeln!(
@@ -1054,33 +1034,75 @@ impl<'a> Emitter<'a> {
                 "{indent}let mut __sf_selected = ::std::vec::Vec::new();"
             )
             .unwrap();
-            writeln!(out, "{indent}for (__sf_index, {row}) in self.{storage}.iter().enumerate() {{").unwrap();
+            writeln!(out, "{indent}for (__sf_index, {row}) in {storage}.iter().enumerate() {{").unwrap();
             let condition = self.value(filter, parameters, &nested);
             writeln!(out, "{nested}if {condition} {{ __sf_selected.push(__sf_index); }}\n{indent}}}").unwrap();
         } else {
-            writeln!(
-                out,
-                "{indent}let __sf_selected = 0..self.{storage}.len();"
-            )
-            .unwrap();
+            writeln!(out, "{indent}let __sf_selected = 0..{storage}.len();")
+                .unwrap();
         }
     }
 
     fn bind_index(
         out: &mut String,
-        table: DeclId,
+        storage: &str,
         binding: Option<&Spanned<Binding>>,
         indent: &str,
     ) {
         if let Some(binding) = binding {
-            let storage = table_name(table);
             writeln!(
                 out,
-                "{indent}let {} = &self.{storage}[__sf_index];",
-                binding_name(binding.value.id)
+                "{indent}let {}{} = &{storage}[__sf_index];",
+                copy_binding_prefix(binding),
+                binding_name(binding.value.id),
             )
             .unwrap();
         }
+    }
+
+    fn order_indices(
+        &self,
+        out: &mut String,
+        storage: &str,
+        binding: Option<&Spanned<Binding>>,
+        order: &[Spanned<OrderKey<ValueOp>>],
+        parameters: &[Spanned<Binding>],
+        indent: &str,
+    ) {
+        if order.is_empty() {
+            return;
+        }
+        let nested = format!("{indent}    ");
+        writeln!(out, "{indent}let mut __sf_ordered = ::std::vec::Vec::with_capacity(__sf_selected.len());\n{indent}for __sf_index in __sf_selected {{").unwrap();
+        Self::bind_index(out, storage, binding, &nested);
+        writeln!(out, "{nested}let __sf_keys = (").unwrap();
+        for key in order {
+            let value = self.value(
+                &key.value.value,
+                parameters,
+                &format!("{nested}    "),
+            );
+            writeln!(out, "{nested}    {value},").unwrap();
+        }
+        writeln!(out, "{nested});\n{nested}__sf_ordered.push((__sf_keys, __sf_index));\n{indent}}}").unwrap();
+        writeln!(
+            out,
+            "{indent}__sf_ordered.sort_by(|(left, _), (right, _)| {{"
+        )
+        .unwrap();
+        let mut comparisons = order.iter().enumerate().map(|(index, key)| {
+            let (first, second) = if key.value.descending {
+                ("right", "left")
+            } else {
+                ("left", "right")
+            };
+            format!("{first}.{index}.cmp(&{second}.{index})")
+        });
+        writeln!(out, "{nested}{}", comparisons.next().unwrap()).unwrap();
+        for comparison in comparisons {
+            writeln!(out, "{nested}    .then_with(|| {comparison})").unwrap();
+        }
+        writeln!(out, "{indent}}});\n{indent}let __sf_selected = __sf_ordered.into_iter().map(|(_, index)| index);").unwrap();
     }
 
     fn vector_scan(
@@ -1090,37 +1112,32 @@ impl<'a> Emitter<'a> {
         parameters: &[Spanned<Binding>],
         indent: &str,
     ) -> String {
-        let table = source.table.value;
-        let storage = table_name(table);
         let binding = projection.binding.as_ref();
-        if projection.filter.is_none()
-            && projection.maybe_one.is_none()
-            && projection.first.is_none()
-        {
-            let row = binding.map_or_else(
-                || "_".into(),
-                |binding| binding_name(binding.value.id),
-            );
-            let value = self.value(
-                &projection.value,
-                parameters,
-                &format!("{indent}        "),
-            );
-            return format!(
-                "{{\n{indent}    let mut __sf_out = ::std::vec::Vec::new();\n\
-                 {indent}    for {row} in &self.{storage} {{\n\
-                 {indent}        __sf_out.push({value});\n\
-                 {indent}    }}\n{indent}    __sf_out\n{indent}}}",
-            );
-        }
-
         let mut out = String::from("{\n");
         let inner = format!("{indent}    ");
+        let storage = match source {
+            plan::ScanSource::Table(table) => {
+                format!("self.{}", table_name(table.value))
+            }
+            plan::ScanSource::Sequence(value) => {
+                let value = self.value(value, parameters, &inner);
+                writeln!(out, "{inner}let __sf_input = {value};").unwrap();
+                "__sf_input".into()
+            }
+        };
         self.select_indices(
             &mut out,
-            table,
+            &storage,
             binding,
             projection.filter.as_deref(),
+            parameters,
+            &inner,
+        );
+        self.order_indices(
+            &mut out,
+            &storage,
+            binding,
+            &projection.order,
             parameters,
             &inner,
         );
@@ -1128,12 +1145,12 @@ impl<'a> Emitter<'a> {
             let body = format!("{inner}    ");
             let comparison = if order.value.descending { ">" } else { "<" };
             writeln!(out, "{inner}let mut __sf_best = None;\n{inner}for __sf_index in __sf_selected {{").unwrap();
-            Self::bind_index(&mut out, table, binding, &body);
+            Self::bind_index(&mut out, &storage, binding, &body);
             let key = self.value(&order.value.value, parameters, &body);
             writeln!(out, "{body}let __sf_key = {key};\n{body}if __sf_best.as_ref().map_or(true, |(_, key)| &__sf_key {comparison} key) {{\n{body}    __sf_best = Some((__sf_index, __sf_key));\n{body}}}\n{inner}}}").unwrap();
             writeln!(out, "{inner}if let Some((__sf_index, _)) = __sf_best {{")
                 .unwrap();
-            Self::bind_index(&mut out, table, binding, &body);
+            Self::bind_index(&mut out, &storage, binding, &body);
             let value = self.value(&projection.value, parameters, &body);
             writeln!(
                 out,
@@ -1144,7 +1161,7 @@ impl<'a> Emitter<'a> {
             let arm = format!("{inner}        ");
             writeln!(out, "{inner}match __sf_selected.len() {{\n{inner}    0 => None,\n{inner}    1 => {{").unwrap();
             writeln!(out, "{arm}let __sf_index = __sf_selected.into_iter().next().expect(\"one selected row\");").unwrap();
-            Self::bind_index(&mut out, table, binding, &arm);
+            Self::bind_index(&mut out, &storage, binding, &arm);
             let value = self.value(&projection.value, parameters, &arm);
             writeln!(out, "{arm}Some({value})\n{inner}    }}").unwrap();
             writeln!(out, "{inner}    _ => return Err(Error::MultipleMatches {{ span: {} }}),\n{inner}}}", span_literal(&selector.span)).unwrap();
@@ -1152,7 +1169,7 @@ impl<'a> Emitter<'a> {
             let body = format!("{inner}    ");
             writeln!(out, "{inner}let mut __sf_out = ::std::vec::Vec::with_capacity(__sf_selected.len());").unwrap();
             writeln!(out, "{inner}for __sf_index in __sf_selected {{").unwrap();
-            Self::bind_index(&mut out, table, binding, &body);
+            Self::bind_index(&mut out, &storage, binding, &body);
             let value = self.value(&projection.value, parameters, &body);
             writeln!(
                 out,
@@ -1209,6 +1226,7 @@ impl<'a> Emitter<'a> {
                             Compute::Equal(..)
                             | Compute::NotEqual(..)
                             | Compute::Greater(..)
+                            | Compute::Less(..)
                             | Compute::LessEqual(..),
                         ) => parent >= Precedence::Comparison,
                         ValueKind::Compute(Compute::And(..)) => {
@@ -1254,6 +1272,14 @@ impl<'a> Emitter<'a> {
                     Compute::Greater(a, b) => {
                         infix(a, b, ">", Precedence::Comparison)
                     }
+                    Compute::Less(a, b) => {
+                        infix(a, b, "<", Precedence::Comparison)
+                    }
+                    Compute::In(value, sequence) => format!(
+                        "{{ let __sf_member = {}; ({}).contains(&__sf_member) }}",
+                        render(value),
+                        render(sequence),
+                    ),
                     Compute::LessEqual(a, b) => {
                         infix(a, b, "<=", Precedence::Comparison)
                     }
@@ -1280,7 +1306,10 @@ impl<'a> Emitter<'a> {
                         render(value),
                         span_literal(&op.span)
                     ),
-                    Compute::Exists(value) => format!("({}).is_some()", render(value)),
+                    Compute::Exists(value) => match value.value.ty {
+                        Type::Seq(_) => format!("!({}).is_empty()", render(value)),
+                        _ => format!("({}).is_some()", render(value)),
+                    },
                     Compute::QueryCall { query, arguments } => {
                         let declaration = self.declarations[&query.value];
                         let DeclKind::Query { parameters: inputs, .. } = &declaration.kind else {
@@ -1305,7 +1334,7 @@ impl<'a> Emitter<'a> {
                 let source = &rows.source.value;
                 self.select_indices(
                     &mut out,
-                    source.table.value,
+                    &format!("self.{}", table_name(source.table.value)),
                     source.binding.as_ref(),
                     rows.filter.as_deref(),
                     parameters,
@@ -1480,6 +1509,14 @@ fn parameter_name(
         .iter()
         .find(|parameter| parameter.value.id == id)
         .map(|parameter| ident(&parameter.value.name.value))
+}
+
+fn copy_binding_prefix(binding: &Spanned<Binding>) -> &str {
+    match &binding.value.ty.value {
+        Type::Scalar(scalar) if *scalar != Scalar::Text => "&",
+        Type::Ref(_) => "&",
+        _ => "",
+    }
 }
 
 fn owned(place: String, ty: &Type) -> String {

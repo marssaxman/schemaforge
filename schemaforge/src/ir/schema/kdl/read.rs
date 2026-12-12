@@ -224,17 +224,19 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
             fields: node.children(assignment)?,
         },
         "select" => {
-            let source = Box::new(node.child(scan)?);
+            let source = Box::new(node.child(select_source)?);
             let filter = read_filter(&mut node, expression)?;
             let maybe_one = node.optional("maybe-one", read_selector)?;
             let first =
                 node.optional("first", |raw| read_first(raw, expression))?;
+            let order = read_order(&mut node, expression)?;
             let projection = node.child(projection)?;
             ExprKind::Select {
                 source,
                 filter,
                 maybe_one,
                 first,
+                order,
                 projection: Box::new(projection.value),
                 terminal_span: projection.span,
             }
@@ -252,9 +254,30 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
 
 fn scan(raw: &KdlNode) -> Result<Spanned<Scan>, Error> {
     let mut node = Node::named(raw, "from")?;
+    let scan = read_scan(&mut node)?;
+    node.finish(scan)
+}
+
+fn read_scan(node: &mut Node) -> Result<Scan, Error> {
     let table = node.child(table)?;
     let binding = node.optional("binding", binding)?;
-    node.finish(Scan { table, binding })
+    Ok(Scan { table, binding })
+}
+
+fn select_source(raw: &KdlNode) -> Result<Spanned<SelectSource<Expr>>, Error> {
+    let mut node = Node::named(raw, "from")?;
+    if let Some(value) = node.optional("sequence-source", |raw| {
+        wrapper(raw, "sequence-source", expression)
+    })? {
+        let binding = node.optional("binding", binding)?;
+        node.finish(SelectSource::Sequence {
+            value: Box::new(value),
+            binding,
+        })
+    } else {
+        let source = read_scan(&mut node)?;
+        node.finish(SelectSource::Table(source))
+    }
 }
 
 fn projection(raw: &KdlNode) -> Result<Spanned<Expr>, Error> {
@@ -336,6 +359,19 @@ pub(in crate::ir) fn read_first<V>(
     read_order_key(raw, "first", read)
 }
 
+pub(in crate::ir) fn read_order<V>(
+    node: &mut Node,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
+) -> Result<Vec<Spanned<OrderKey<V>>>, Error> {
+    let mut keys = Vec::new();
+    while let Some(key) = node
+        .optional("order-key", |raw| read_order_key(raw, "order-key", &read))?
+    {
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
 fn read_order_key<V>(
     raw: &KdlNode,
     tag: &str,
@@ -391,12 +427,13 @@ pub(in crate::ir) fn read_call<V>(
 
 pub(in crate::ir) fn read_bulk<V, I>(
     node: &mut Node,
-    read_value: impl FnOnce(&KdlNode) -> Result<V, Error>,
+    read_value: impl Fn(&KdlNode) -> Result<V, Error>,
     read_insert: impl FnOnce(&mut Node) -> Result<I, Error>,
 ) -> Result<BulkInsert<V, I>, Error> {
     Ok(BulkInsert {
-        source: node.child(|raw| wrapper(raw, "source", read_value))?,
+        source: node.child(|raw| wrapper(raw, "source", &read_value))?,
         binding: node.optional("binding", binding)?,
+        filter: read_filter(node, read_value)?,
         insert: read_insert(node)?,
     })
 }
@@ -447,6 +484,14 @@ pub(in crate::ir) fn read_compute<V>(
             member: node.child(name)?,
         },
         "greater" => Compute::Greater(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "less" => Compute::Less(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
+        "in" => Compute::In(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
         ),

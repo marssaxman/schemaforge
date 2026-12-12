@@ -296,7 +296,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     source.value.table.value,
                     &source.value.table.span,
                 )?;
-                self.enter_row(source, locals)?;
+                self.enter_row(&source.value, locals)?;
                 let filter = self.filter(&rows.filter, locals)?;
                 let fields = self.assignments(
                     members,
@@ -316,7 +316,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 }
             }
             Statement::Delete { rows, just_one } => {
-                self.enter_row(&rows.source, locals)?;
+                self.enter_row(&rows.source.value, locals)?;
                 let filter = self.filter(&rows.filter, locals)?;
                 self.leave_row(&rows.source, locals);
                 Statement::Delete {
@@ -332,21 +332,18 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             }
             Statement::BulkInsert(bulk) => {
                 let source = self.expression(&bulk.source, None, locals)?;
-                self.catalog.sequence_binding(
-                    &source.value.ty,
-                    &source.span,
+                let binding = self.enter_sequence(
+                    &source,
                     bulk.binding.as_ref(),
+                    locals,
                 )?;
-                if let Some(binding) = &bulk.binding {
-                    locals.enter(binding)?;
-                }
+                let filter = self.filter(&bulk.filter, locals)?;
                 let insert = self.insert(&bulk.insert, locals)?;
-                if let Some(binding) = &bulk.binding {
-                    locals.visible.remove(&binding.value.id);
-                }
+                locals.leave(binding.as_ref());
                 Statement::BulkInsert(BulkInsert {
                     source,
-                    binding: bulk.binding.clone(),
+                    binding,
+                    filter,
                     insert,
                 })
             }
@@ -487,35 +484,47 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 filter,
                 maybe_one,
                 first,
+                order,
                 projection,
                 terminal_span,
             } => {
-                self.enter_row(source, locals)?;
+                let input = match &source.value {
+                    SelectSource::Table(scan) => {
+                        self.enter_row(scan, locals)?;
+                        SelectSource::Table(scan.clone())
+                    }
+                    SelectSource::Sequence { value, binding } => {
+                        let value =
+                            Box::new(self.expression(value, None, locals)?);
+                        let binding = self.enter_sequence(
+                            &value,
+                            binding.as_ref(),
+                            locals,
+                        )?;
+                        SelectSource::Sequence { value, binding }
+                    }
+                };
                 let filter = self.filter(filter, locals)?;
-                if first.is_some() && maybe_one.is_some() {
+                if first.is_some() && (maybe_one.is_some() || !order.is_empty())
+                {
                     return Err(Diagnostic::new(
-                        "select cannot combine first and maybe-one",
+                        "first cannot combine with maybe-one or separate sort keys",
                         &expr.span,
                     ));
                 }
                 let first = first
                     .as_ref()
-                    .map(|key| {
-                        let value =
-                            self.expression(&key.value.value, None, locals)?;
-                        self.catalog
-                            .ordering_type(&value.value.ty, &value.span)?;
-                        Ok(copy_span(
-                            key,
-                            OrderKey {
-                                value: Box::new(value),
-                                descending: key.value.descending,
-                            },
-                        ))
-                    })
+                    .map(|key| self.order_key(key, locals))
                     .transpose()?;
+                let order = order
+                    .iter()
+                    .map(|key| self.order_key(key, locals))
+                    .collect::<Result<_, _>>()?;
                 let projection = self.expression(projection, None, locals)?;
-                self.leave_row(source, locals);
+                locals.leave(match &input {
+                    SelectSource::Table(scan) => scan.binding.as_ref(),
+                    SelectSource::Sequence { binding, .. } => binding.as_ref(),
+                });
                 let element = Box::new(projection.value.ty.clone());
                 let ty = if maybe_one.is_some() || first.is_some() {
                     Type::Optional(element)
@@ -525,10 +534,11 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 (
                     ty,
                     ExprKind::Select {
-                        source: source.clone(),
+                        source: Box::new(copy_span(source, input)),
                         filter,
                         maybe_one: maybe_one.clone(),
                         first,
+                        order,
                         projection: Box::new(projection),
                         terminal_span: terminal_span.clone(),
                     },
@@ -543,24 +553,12 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                         &source.span,
                     ));
                 }
-                self.enter_row(source, locals)?;
+                self.enter_row(&source.value, locals)?;
                 let filter = self.filter(&rows.filter, locals)?;
                 let order = take
                     .order
                     .iter()
-                    .map(|key| {
-                        let value =
-                            self.expression(&key.value.value, None, locals)?;
-                        self.catalog
-                            .ordering_type(&value.value.ty, &value.span)?;
-                        Ok(copy_span(
-                            key,
-                            OrderKey {
-                                value: Box::new(value),
-                                descending: key.value.descending,
-                            },
-                        ))
-                    })
+                    .map(|key| self.order_key(key, locals))
                     .collect::<Result<_, Diagnostic>>()?;
                 self.leave_row(source, locals);
                 let ty = take.result_type();
@@ -577,7 +575,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 )
             }
             ExprKind::Count(rows) | ExprKind::ExistsRows(rows) => {
-                self.enter_row(&rows.source, locals)?;
+                self.enter_row(&rows.source.value, locals)?;
                 let filter = self.filter(&rows.filter, locals)?;
                 self.leave_row(&rows.source, locals);
                 let rows = Rows {
@@ -605,14 +603,59 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         Ok(copy_span(expr, Expression { ty, kind }))
     }
 
+    fn order_key(
+        &self,
+        key: &Spanned<OrderKey<Expr<T>>>,
+        locals: &mut Locals,
+    ) -> Result<Spanned<OrderKey<Expr>>, Diagnostic> {
+        let value = self.expression(&key.value.value, None, locals)?;
+        self.catalog.ordering_type(&value.value.ty, &value.span)?;
+        Ok(copy_span(
+            key,
+            OrderKey {
+                value: Box::new(value),
+                descending: key.value.descending,
+            },
+        ))
+    }
+
+    fn enter_sequence(
+        &self,
+        source: &Expr,
+        binding: Option<&Spanned<Binding<T>>>,
+        locals: &mut Locals,
+    ) -> Result<Option<Spanned<Binding>>, Diagnostic> {
+        let element = self
+            .catalog
+            .sequence_element(&source.value.ty, &source.span)?;
+        binding
+            .map(|binding| {
+                let ty = &binding.value.ty;
+                if let Some(recorded) = ty.value.recorded() {
+                    self.catalog.expect_type(element, recorded, &ty.span)?;
+                }
+                let binding = copy_span(
+                    binding,
+                    Binding {
+                        id: binding.value.id,
+                        name: binding.value.name.clone(),
+                        ty: copy_span(ty, element.clone()),
+                    },
+                );
+                locals.enter(&binding)?;
+                Ok(binding)
+            })
+            .transpose()
+    }
+
     fn enter_row(
         &self,
-        source: &Spanned<Scan>,
+        source: &Scan,
         locals: &mut Locals,
     ) -> Result<(), Diagnostic> {
-        let table = &source.value.table;
+        let table = &source.table;
         self.catalog.table(table.value, &table.span)?;
-        if let Some(binding) = &source.value.binding {
+        if let Some(binding) = &source.binding {
             self.catalog.expect_type(
                 &Type::Row(table.value),
                 &binding.value.ty.value,
@@ -624,9 +667,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     }
 
     fn leave_row(&self, source: &Spanned<Scan>, locals: &mut Locals) {
-        if let Some(binding) = &source.value.binding {
-            locals.visible.remove(&binding.value.id);
-        }
+        locals.leave(source.value.binding.as_ref());
     }
 
     fn filter(
@@ -659,6 +700,14 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::NotEqual(Box::new(a), Box::new(b))
             }
+            Compute::In(value, sequence) => {
+                let sequence = self.expression(sequence, None, locals)?;
+                let element = self
+                    .catalog
+                    .sequence_element(&sequence.value.ty, &sequence.span)?;
+                let value = self.expression(value, Some(element), locals)?;
+                Compute::In(Box::new(value), Box::new(sequence))
+            }
             Compute::Add(a, b) => {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Add(Box::new(a), Box::new(b))
@@ -687,6 +736,10 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             Compute::Greater(a, b) => {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Greater(Box::new(a), Box::new(b))
+            }
+            Compute::Less(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::Less(Box::new(a), Box::new(b))
             }
             Compute::LessEqual(a, b) => {
                 let (a, b) = self.common_type(a, b, locals)?;
@@ -904,6 +957,12 @@ fn is_none_literal<T: ExpressionType>(expr: &Expr<T>) -> bool {
 }
 
 impl Locals {
+    fn leave(&mut self, binding: Option<&Spanned<Binding>>) {
+        if let Some(binding) = binding {
+            self.visible.remove(&binding.value.id);
+        }
+    }
+
     fn enter(&mut self, binding: &Spanned<Binding>) -> Result<(), Diagnostic> {
         if !self.used.insert(binding.value.id) {
             return Err(Diagnostic::new(
@@ -943,7 +1002,16 @@ pub(crate) fn compute_type<'b, V: 'b>(
             check(ty, b)?;
             boolean
         }
-        Compute::Greater(a, b) | Compute::LessEqual(a, b) => {
+        Compute::In(value, sequence) => {
+            let (ty, span) = type_and_span(sequence);
+            let element = catalog.sequence_element(ty, span)?;
+            catalog.equality_type(element, span)?;
+            check(element, value)?;
+            boolean
+        }
+        Compute::Greater(a, b)
+        | Compute::Less(a, b)
+        | Compute::LessEqual(a, b) => {
             let (ty, span) = type_and_span(a);
             catalog.ordering_type(ty, span)?;
             check(ty, b)?;
@@ -998,9 +1066,12 @@ pub(crate) fn compute_type<'b, V: 'b>(
             *element.clone()
         }
         Compute::Exists(value) => {
-            if !matches!(type_and_span(value).0, Type::Optional(_)) {
+            if !matches!(
+                type_and_span(value).0,
+                Type::Optional(_) | Type::Seq(_)
+            ) {
                 return Err(Diagnostic::new(
-                    "exists expects an optional value",
+                    "exists expects an optional or sequence value",
                     span,
                 ));
             }
