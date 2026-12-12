@@ -3,7 +3,7 @@ use std::ops::Range;
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
     Binding, Branch, BulkInsert, Call, Compute, DeclId, ExpressionBody, Field,
-    FieldId, Let, Literal, LocalId, OrderKey, Rows, Table, Take, Type,
+    FieldId, First, Let, Literal, LocalId, OrderKey, Rows, Table, Take, Type,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,7 +102,7 @@ pub enum Stream {
         input: Box<Spanned<Stream>>,
         binding: Option<Spanned<Binding>>,
         filter: Option<Box<ValueOp>>,
-        first: Option<Spanned<OrderKey<ValueOp>>>,
+        first: Option<First<ValueOp>>,
         order: Vec<Spanned<OrderKey<ValueOp>>>,
         value: Box<ValueOp>,
     },

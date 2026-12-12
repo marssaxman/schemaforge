@@ -182,7 +182,15 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                     input: Box::new(with_span(source, input)),
                     binding,
                     filter: filter.as_ref().map(|item| Box::new(value(item))),
-                    first: first.as_ref().map(lower_order_key),
+                    first: first.as_ref().map(|first| {
+                        first
+                            .try_map_key(|key| {
+                                Ok::<_, std::convert::Infallible>(
+                                    lower_order_key(key),
+                                )
+                            })
+                            .unwrap()
+                    }),
                     order: order.iter().map(lower_order_key).collect(),
                     value: Box::new(value(projection)),
                 },

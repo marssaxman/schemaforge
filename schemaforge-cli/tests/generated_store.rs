@@ -39,6 +39,20 @@ fn imgui_preserves_selection_order_across_display_changes() {
 }
 
 #[test]
+fn mpd_preserves_occurrence_identity_and_independent_queue_orders() {
+    build_and_run_host("mpd", "music_queue", "schemaforge");
+}
+
+#[test]
+fn sequence_selectors_preserve_order_and_pipeline_evaluation() {
+    build_and_run_host(
+        "sequence_selection",
+        "sequence_selection",
+        "schemaforge",
+    );
+}
+
+#[test]
 fn identity_removal_checks_and_rolls_back_incoming_references() {
     build_and_run_host("reference_edits", "reference_edits", "schemaforge");
 }

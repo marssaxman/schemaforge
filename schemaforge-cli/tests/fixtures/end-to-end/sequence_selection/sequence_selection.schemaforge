@@ -1,0 +1,26 @@
+dialect 1;
+schema sequence_selection;
+
+query first_matching(numbers: seq<u64>) -> optional<u64> {
+  from n in numbers where n >= 2 select first n
+}
+
+query last_matching(numbers: seq<u64>) -> optional<u64> {
+  from n in numbers where n >= 2 select last n
+}
+
+query first_with_checked_filter(numbers: seq<u64>) -> optional<u64> {
+  from n in numbers where n - 1 >= 1 select first n
+}
+
+query first_with_checked_projection(numbers: seq<u64>) -> optional<u64> {
+  from n in numbers select first n - 1
+}
+
+query length(numbers: seq<u64>) -> u64 {
+  count(numbers)
+}
+
+query count_with_checked_projection(numbers: seq<u64>) -> u64 {
+  count(from n in numbers select n - 1)
+}

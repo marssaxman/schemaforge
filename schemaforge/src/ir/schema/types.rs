@@ -170,6 +170,50 @@ pub struct OrderKey<V> {
     pub descending: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum First<V> {
+    ByKey(Spanned<OrderKey<V>>),
+    InSequence(Spanned<SequenceEnd>),
+}
+
+impl<V> First<V> {
+    pub(crate) fn key(&self) -> Option<&Spanned<OrderKey<V>>> {
+        match self {
+            Self::ByKey(key) => Some(key),
+            Self::InSequence(_) => None,
+        }
+    }
+
+    pub(crate) fn try_map_key<U, E>(
+        &self,
+        map: impl FnOnce(&Spanned<OrderKey<V>>) -> Result<Spanned<OrderKey<U>>, E>,
+    ) -> Result<First<U>, E> {
+        Ok(match self {
+            Self::ByKey(key) => First::ByKey(map(key)?),
+            Self::InSequence(end) => First::InSequence(end.clone()),
+        })
+    }
+
+    pub(crate) fn check_source(
+        &self,
+        sequence: bool,
+    ) -> Result<(), Diagnostic> {
+        match self {
+            Self::InSequence(end) if !sequence => Err(Diagnostic::new(
+                "selection in sequence order requires a sequence source",
+                &end.span,
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SequenceEnd {
+    Front,
+    Back,
+}
+
 pub type Block<S> = Spanned<Vec<Spanned<S>>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,6 +277,7 @@ pub enum Compute<V> {
         member: Name,
     },
     Greater(Box<V>, Box<V>),
+    GreaterEqual(Box<V>, Box<V>),
     Less(Box<V>, Box<V>),
     LessEqual(Box<V>, Box<V>),
     Subtract(Box<V>, Box<V>),
@@ -240,6 +285,7 @@ pub enum Compute<V> {
     And(Box<V>, Box<V>),
     If(Box<V>, Box<V>, Box<V>),
     Exists(Box<V>),
+    CountSequence(Box<V>),
     Require(Box<V>),
     QueryCall {
         query: Spanned<DeclId>,
@@ -275,6 +321,9 @@ impl<V> Compute<V> {
             Self::Greater(a, b) => {
                 Compute::Greater(Box::new(map(a)?), Box::new(map(b)?))
             }
+            Self::GreaterEqual(a, b) => {
+                Compute::GreaterEqual(Box::new(map(a)?), Box::new(map(b)?))
+            }
             Self::Less(a, b) => {
                 Compute::Less(Box::new(map(a)?), Box::new(map(b)?))
             }
@@ -295,6 +344,9 @@ impl<V> Compute<V> {
             ),
             Self::Require(value) => Compute::Require(Box::new(map(value)?)),
             Self::Exists(value) => Compute::Exists(Box::new(map(value)?)),
+            Self::CountSequence(value) => {
+                Compute::CountSequence(Box::new(map(value)?))
+            }
             Self::QueryCall { query, arguments } => Compute::QueryCall {
                 query: query.clone(),
                 arguments: arguments
@@ -312,6 +364,7 @@ impl<V> Compute<V> {
             | Self::In(a, b)
             | Self::Add(a, b)
             | Self::Greater(a, b)
+            | Self::GreaterEqual(a, b)
             | Self::Less(a, b)
             | Self::LessEqual(a, b)
             | Self::Subtract(a, b)
@@ -320,6 +373,7 @@ impl<V> Compute<V> {
             Self::If(a, b, c) => vec![a, b, c],
             Self::Require(value)
             | Self::Exists(value)
+            | Self::CountSequence(value)
             | Self::Not(value)
             | Self::Some(value) => vec![value],
             Self::EnumMember { .. } => vec![],
@@ -374,7 +428,7 @@ pub enum ExprKind<T: ExpressionType = Type> {
         source: Box<Spanned<SelectSource<Expr<T>, T>>>,
         filter: Option<Box<Expr<T>>>,
         maybe_one: Option<Spanned<()>>,
-        first: Option<Spanned<OrderKey<Expr<T>>>>,
+        first: Option<First<Expr<T>>>,
         order: Vec<Spanned<OrderKey<Expr<T>>>>,
         projection: Box<Expr<T>>,
         terminal_span: Option<Range<usize>>,

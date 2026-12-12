@@ -353,10 +353,19 @@ pub(in crate::ir) fn write_selector(selector: &Spanned<()>) -> KdlNode {
 }
 
 pub(in crate::ir) fn write_first<V>(
-    key: &Spanned<OrderKey<V>>,
+    first: &First<V>,
     write: impl FnOnce(&V) -> KdlNode,
 ) -> KdlNode {
-    write_order_key(key, "first", write)
+    match first {
+        First::ByKey(key) => write_order_key(key, "first", write),
+        First::InSequence(end) => {
+            let direction = match end.value {
+                SequenceEnd::Front => "front",
+                SequenceEnd::Back => "back",
+            };
+            with_span(atom("first", direction), end.span.as_ref())
+        }
+    }
 }
 
 pub(in crate::ir) fn write_order_key<V>(
@@ -436,6 +445,7 @@ pub(in crate::ir) fn compute_parts<V>(
         Compute::Some(..) => "some",
         Compute::EnumMember { .. } => "enum-member",
         Compute::Greater(..) => "greater",
+        Compute::GreaterEqual(..) => "greater-equal",
         Compute::Less(..) => "less",
         Compute::In(..) => "in",
         Compute::LessEqual(..) => "less-equal",
@@ -445,6 +455,7 @@ pub(in crate::ir) fn compute_parts<V>(
         Compute::If(..) => "if",
         Compute::Require(..) => "require",
         Compute::Exists(..) => "exists",
+        Compute::CountSequence(..) => "count-sequence",
         Compute::QueryCall { .. } => "query-call",
     };
     let mut children = Vec::new();

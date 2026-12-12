@@ -335,7 +335,9 @@ impl Planner {
                     maybe_one,
                     first: first
                         .as_ref()
-                        .map(|key| self.order_key(key))
+                        .map(|first| {
+                            first.try_map_key(|key| self.order_key(key))
+                        })
                         .transpose()?,
                     order: order
                         .iter()

@@ -4,7 +4,7 @@ use std::ops::Range;
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, Diagnostic, Field, Let, LocalId, Scalar, Scan, Type,
+    Binding, Diagnostic, Field, First, Let, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
@@ -479,11 +479,11 @@ impl Verifier<'_> {
         &self,
         stream: &Spanned<Stream>,
         scope: &mut Scope,
-        ordered: bool,
+        selecting_first: bool,
     ) -> Result<Type, Diagnostic> {
         match &stream.value {
             Stream::Scan { table } => {
-                if ordered {
+                if selecting_first {
                     return Err(Diagnostic::new(
                         "first requires an ordered projection",
                         &stream.span,
@@ -493,7 +493,7 @@ impl Verifier<'_> {
                 Ok(Type::Row(table.value))
             }
             Stream::Sequence(input) => {
-                if ordered {
+                if selecting_first {
                     return Err(Diagnostic::new(
                         "first requires a projection",
                         &stream.span,
@@ -523,15 +523,23 @@ impl Verifier<'_> {
                     scope.bind(binding)?;
                 }
                 self.filter(filter, scope)?;
-                if ordered != first.is_some()
+                if selecting_first != first.is_some()
                     || (first.is_some() && !order.is_empty())
                 {
                     return Err(Diagnostic::new(
-                        "first requires its own sort key",
+                        "first requires a matching selector and no separate sort keys",
                         &stream.span,
                     ));
                 }
-                for key in first.iter().chain(order) {
+                if let Some(first) = first {
+                    first.check_source(matches!(
+                        input.value,
+                        Stream::Sequence(_)
+                    ))?;
+                }
+                for key in
+                    first.as_ref().and_then(First::key).into_iter().chain(order)
+                {
                     self.value(&key.value.value, scope, Context::ReadOnly)?;
                     self.catalog.ordering_type(
                         &key.value.value.value.ty,

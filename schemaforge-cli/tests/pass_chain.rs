@@ -75,6 +75,18 @@ fn imgui_round_trips_through_the_public_passes() {
     round_trip(&fixture("imgui").join("selection.schemaforge"));
 }
 
+#[test]
+fn mpd_round_trips_through_the_public_passes() {
+    round_trip(&fixture("mpd").join("music_queue.schemaforge"));
+}
+
+#[test]
+fn sequence_selection_round_trips_through_the_public_passes() {
+    round_trip(
+        &fixture("sequence_selection").join("sequence_selection.schemaforge"),
+    );
+}
+
 fn round_trip(path: &Path) -> plan::PlanIr {
     let ast =
         parse_ast_for_path(path, read(path)).expect("parse fixture source");

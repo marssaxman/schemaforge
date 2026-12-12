@@ -8,8 +8,8 @@ use crate::ir::plan::{
     self, DeclKind, Declaration, Statement, ValueKind, ValueOp,
 };
 use crate::ir::schema::{
-    Binding, Compute, DeclId, Diagnostic, Field, Let, LocalId, OrderKey, Rows,
-    Scalar, Take, Type,
+    Binding, Compute, DeclId, Diagnostic, Field, First, Let, LocalId, OrderKey,
+    Rows, Scalar, SequenceEnd, Take, Type,
 };
 
 use super::names::{
@@ -1141,14 +1141,26 @@ impl<'a> Emitter<'a> {
             parameters,
             &inner,
         );
-        if let Some(order) = &projection.first {
+        if let Some(first) = &projection.first {
             let body = format!("{inner}    ");
-            let comparison = if order.value.descending { ">" } else { "<" };
-            writeln!(out, "{inner}let mut __sf_best = None;\n{inner}for __sf_index in __sf_selected {{").unwrap();
-            Self::bind_index(&mut out, &storage, binding, &body);
-            let key = self.value(&order.value.value, parameters, &body);
-            writeln!(out, "{body}let __sf_key = {key};\n{body}if __sf_best.as_ref().map_or(true, |(_, key)| &__sf_key {comparison} key) {{\n{body}    __sf_best = Some((__sf_index, __sf_key));\n{body}}}\n{inner}}}").unwrap();
-            writeln!(out, "{inner}if let Some((__sf_index, _)) = __sf_best {{")
+            let winner = match first {
+                First::ByKey(order) => {
+                    let comparison =
+                        if order.value.descending { ">" } else { "<" };
+                    writeln!(out, "{inner}let mut __sf_best = None;\n{inner}for __sf_index in __sf_selected {{").unwrap();
+                    Self::bind_index(&mut out, &storage, binding, &body);
+                    let key = self.value(&order.value.value, parameters, &body);
+                    writeln!(out, "{body}let __sf_key = {key};\n{body}if __sf_best.as_ref().map_or(true, |(_, key)| &__sf_key {comparison} key) {{\n{body}    __sf_best = Some((__sf_index, __sf_key));\n{body}}}\n{inner}}}").unwrap();
+                    "__sf_best.map(|(index, _)| index)"
+                }
+                First::InSequence(end) => match end.value {
+                    SequenceEnd::Front => "__sf_selected.into_iter().next()",
+                    SequenceEnd::Back => {
+                        "__sf_selected.into_iter().next_back()"
+                    }
+                },
+            };
+            writeln!(out, "{inner}if let Some(__sf_index) = {winner} {{")
                 .unwrap();
             Self::bind_index(&mut out, &storage, binding, &body);
             let value = self.value(&projection.value, parameters, &body);
@@ -1226,6 +1238,7 @@ impl<'a> Emitter<'a> {
                             Compute::Equal(..)
                             | Compute::NotEqual(..)
                             | Compute::Greater(..)
+                            | Compute::GreaterEqual(..)
                             | Compute::Less(..)
                             | Compute::LessEqual(..),
                         ) => parent >= Precedence::Comparison,
@@ -1272,6 +1285,9 @@ impl<'a> Emitter<'a> {
                     Compute::Greater(a, b) => {
                         infix(a, b, ">", Precedence::Comparison)
                     }
+                    Compute::GreaterEqual(a, b) => {
+                        infix(a, b, ">=", Precedence::Comparison)
+                    }
                     Compute::Less(a, b) => {
                         infix(a, b, "<", Precedence::Comparison)
                     }
@@ -1310,6 +1326,11 @@ impl<'a> Emitter<'a> {
                         Type::Seq(_) => format!("!({}).is_empty()", render(value)),
                         _ => format!("({}).is_some()", render(value)),
                     },
+                    Compute::CountSequence(value) => format!(
+                        "u64::try_from(({}).len()).map_err(|_| Error::CountOverflow {{ span: {} }})?",
+                        render(value),
+                        span_literal(&op.span)
+                    ),
                     Compute::QueryCall { query, arguments } => {
                         let declaration = self.declarations[&query.value];
                         let DeclKind::Query { parameters: inputs, .. } = &declaration.kind else {

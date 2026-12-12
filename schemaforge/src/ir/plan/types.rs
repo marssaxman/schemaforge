@@ -3,7 +3,7 @@ use std::ops::Range;
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
     Binding, Branch, BulkInsert, Call, Compute, DeclId, ExpressionBody, Field,
-    FieldId, Let, Literal, LocalId, OrderKey, Rows, Take, Type, Unique,
+    FieldId, First, Let, Literal, LocalId, OrderKey, Rows, Take, Type, Unique,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,7 +140,7 @@ pub struct Projection {
     pub binding: Option<Spanned<Binding>>,
     pub filter: Option<Box<ValueOp>>,
     pub maybe_one: Option<Spanned<()>>,
-    pub first: Option<Spanned<OrderKey<ValueOp>>>,
+    pub first: Option<First<ValueOp>>,
     pub order: Vec<Spanned<OrderKey<ValueOp>>>,
     pub value: ValueOp,
 }

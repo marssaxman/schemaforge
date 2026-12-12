@@ -127,7 +127,9 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
             if let Some(filter) = filter {
                 expression(filter, Context::ReadOnly)?;
             }
-            for key in first.iter().chain(order) {
+            for key in
+                first.as_ref().and_then(First::key).into_iter().chain(order)
+            {
                 expression(&key.value.value, Context::ReadOnly)?;
             }
             expression(projection, Context::ReadOnly)

@@ -355,8 +355,21 @@ pub(in crate::ir) fn read_filter<V>(
 pub(in crate::ir) fn read_first<V>(
     raw: &KdlNode,
     read: impl FnOnce(&KdlNode) -> Result<V, Error>,
-) -> Result<Spanned<OrderKey<V>>, Error> {
-    read_order_key(raw, "first", read)
+) -> Result<First<V>, Error> {
+    let mut node = Node::named(raw, "first")?;
+    let descending = match node.string()? {
+        "front" => {
+            return Ok(First::InSequence(node.finish(SequenceEnd::Front)?))
+        }
+        "back" => {
+            return Ok(First::InSequence(node.finish(SequenceEnd::Back)?))
+        }
+        "asc" => false,
+        "desc" => true,
+        _ => return Err(node.error("expected front, back, asc or desc")),
+    };
+    let value = Box::new(node.child(read)?);
+    Ok(First::ByKey(node.finish(OrderKey { value, descending })?))
 }
 
 pub(in crate::ir) fn read_order<V>(
@@ -487,6 +500,10 @@ pub(in crate::ir) fn read_compute<V>(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
         ),
+        "greater-equal" => Compute::GreaterEqual(
+            Box::new(node.child(&read)?),
+            Box::new(node.child(&read)?),
+        ),
         "less" => Compute::Less(
             Box::new(node.child(&read)?),
             Box::new(node.child(&read)?),
@@ -518,6 +535,7 @@ pub(in crate::ir) fn read_compute<V>(
         ),
         "require" => Compute::Require(Box::new(node.child(read)?)),
         "exists" => Compute::Exists(Box::new(node.child(read)?)),
+        "count-sequence" => Compute::CountSequence(Box::new(node.child(read)?)),
         "query-call" => Compute::QueryCall {
             query: node.child(|raw| reference(raw, "query", DeclId))?,
             arguments: node.children(read)?,

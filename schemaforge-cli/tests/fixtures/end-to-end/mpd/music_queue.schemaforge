@@ -1,0 +1,91 @@
+// Candidate based on docs/case-studies/mpd.md. Entry IDs distinguish repeated songs.
+dialect 1;
+schema music_queue;
+
+type RankAssignment = { entry: ref<Entry>, rank: u64 };
+
+table Entry {
+  identity id,
+  song: text,
+  position: u64,
+  playback_rank: u64,
+  unique (position),
+  unique (playback_rank),
+}
+
+proc append(song: text) -> ref<Entry> {
+  let size = from Entry count;
+  let id = insert Entry {
+    song = song, position = size, playback_rank = size,
+  };
+  return id;
+}
+
+query visible_order() -> seq<ref<Entry>> {
+  from entry in Entry
+  order by entry.position asc
+  select entry.id
+}
+
+query playback_order() -> seq<ref<Entry>> {
+  from entry in Entry
+  order by entry.playback_rank asc
+  select entry.id
+}
+
+query position_of(id: ref<Entry>) -> optional<u64> {
+  from entry in Entry
+  where entry.id == id
+  select maybe_one entry.position
+}
+
+proc move_entry(id: ref<Entry>, dst: u64) {
+  let src = require position_of(id);
+  let destination = require (
+    from entry in Entry where entry.position == dst select maybe_one entry.position
+  );
+  update entry in Entry
+    set position =
+      if entry.position == src then destination
+      else if src < entry.position and entry.position <= destination
+        then entry.position - 1
+      else if destination <= entry.position and entry.position < src
+        then entry.position + 1
+      else entry.position;
+}
+
+proc delete_entry(id: ref<Entry>) {
+  let old_position = require position_of(id);
+  let old_rank = require playback_rank_of(id);
+  delete entry in Entry where entry.id == id;
+  update entry in Entry
+    where entry.position > old_position
+    set position = entry.position - 1;
+  update entry in Entry
+    where entry.playback_rank > old_rank
+    set playback_rank = entry.playback_rank - 1;
+}
+
+query playback_rank_of(id: ref<Entry>) -> optional<u64> {
+  from entry in Entry
+  where entry.id == id
+  select maybe_one entry.playback_rank
+}
+
+proc set_playback(ranks: seq<RankAssignment>) {
+  let size = from Entry count;
+  assert count(ranks) == size;
+
+  let out_of_bounds =
+    from assignment in ranks
+    where assignment.rank >= size
+    select assignment.rank;
+  assert not (exists out_of_bounds);
+
+  update entry in Entry
+    set playback_rank = require (
+      from assignment in ranks
+      where assignment.entry == entry.id
+      select first assignment.rank
+    );
+}

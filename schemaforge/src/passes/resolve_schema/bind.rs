@@ -554,6 +554,7 @@ impl Binder<'_, '_> {
                     ast::BinaryOp::In => Compute::In(left, right),
                     ast::BinaryOp::Add => Compute::Add(left, right),
                     ast::BinaryOp::Gt => Compute::Greater(left, right),
+                    ast::BinaryOp::Ge => Compute::GreaterEqual(left, right),
                     ast::BinaryOp::Lt => Compute::Less(left, right),
                     ast::BinaryOp::Le => Compute::LessEqual(left, right),
                     ast::BinaryOp::Subtract => Compute::Subtract(left, right),
@@ -580,20 +581,24 @@ impl Binder<'_, '_> {
                 let ast::ExprKind::Name(name) = &callee.value else {
                     return Err(unsupported("this call target", &callee.span));
                 };
-                if name.value == "some" {
+                if matches!(name.value.as_str(), "some" | "count") {
                     let [argument] = arguments.as_slice() else {
                         return Err(Diagnostic::new(
-                            "some takes one argument",
+                            format!("{} takes one argument", name.value),
                             &expr.span,
                         ));
+                    };
+                    let argument = Box::new(self.expression(argument, scope)?);
+                    let compute = if name.value == "some" {
+                        Compute::Some(argument)
+                    } else {
+                        Compute::CountSequence(argument)
                     };
                     return Ok(with_span(
                         expr,
                         Expression {
                             ty: (),
-                            kind: ExprKind::Compute(Compute::Some(Box::new(
-                                self.expression(argument, scope)?,
-                            ))),
+                            kind: ExprKind::Compute(compute),
                         },
                     ));
                 }
@@ -768,17 +773,34 @@ impl Binder<'_, '_> {
         if let Some(mode) = mode {
             match mode.value {
                 ast::SelectMode::First | ast::SelectMode::Last => {
-                    if order.len() != 1 {
-                        return Err(unsupported(
-                            "first or last without exactly one sort key",
+                    let last = mode.value == ast::SelectMode::Last;
+                    let sequence =
+                        matches!(source, SelectSource::Sequence { .. });
+                    first = Some(match order.len() {
+                        0 if sequence => {
+                            let end = if last {
+                                SequenceEnd::Back
+                            } else {
+                                SequenceEnd::Front
+                            };
+                            First::InSequence(with_span(mode, end))
+                        }
+                        0 => return Err(Diagnostic::new(
+                            "first or last requires order by on a table source",
                             &mode.span,
-                        ));
-                    }
-                    let mut key = order.pop().unwrap();
-                    if mode.value == ast::SelectMode::Last {
-                        key.value.descending = !key.value.descending;
-                    }
-                    first = Some(key);
+                        )),
+                        1 => {
+                            let mut key = order.pop().unwrap();
+                            key.value.descending ^= last;
+                            First::ByKey(key)
+                        }
+                        _ => {
+                            return Err(unsupported(
+                                "first or last with multiple sort keys",
+                                &mode.span,
+                            ))
+                        }
+                    });
                 }
                 ast::SelectMode::Cardinality(ast::Cardinality::MaybeOne) => {
                     maybe_one = Some(with_span(mode, ()));
@@ -1112,6 +1134,7 @@ fn fold_binary_literals(
     {
         return Ok(match operator {
             ast::BinaryOp::Gt => Some(Literal::Bool(a > b)),
+            ast::BinaryOp::Ge => Some(Literal::Bool(a >= b)),
             ast::BinaryOp::Lt => Some(Literal::Bool(a < b)),
             ast::BinaryOp::Le => Some(Literal::Bool(a <= b)),
             _ => None,
@@ -1122,6 +1145,7 @@ fn fold_binary_literals(
     };
     match operator {
         ast::BinaryOp::Gt => Ok(Some(Literal::Bool(a > b))),
+        ast::BinaryOp::Ge => Ok(Some(Literal::Bool(a >= b))),
         ast::BinaryOp::Lt => Ok(Some(Literal::Bool(a < b))),
         ast::BinaryOp::Le => Ok(Some(Literal::Bool(a <= b))),
         ast::BinaryOp::Subtract | ast::BinaryOp::Add => {

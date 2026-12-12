@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, DeclId, Diagnostic, Field, Let, LocalId, Scalar, Scan, Type,
+    Binding, DeclId, Diagnostic, Field, First, Let, LocalId, Scalar, Scan, Type,
 };
 
 use super::types::*;
@@ -620,8 +620,19 @@ impl Verifier<'_> {
                         &projection.span,
                     ));
                 }
-                for key in
-                    projection.value.first.iter().chain(&projection.value.order)
+                if let Some(first) = &projection.value.first {
+                    first.check_source(matches!(
+                        source.value,
+                        ScanSource::Sequence(_)
+                    ))?;
+                }
+                for key in projection
+                    .value
+                    .first
+                    .as_ref()
+                    .and_then(First::key)
+                    .into_iter()
+                    .chain(&projection.value.order)
                 {
                     self.value(&key.value.value, scope)?;
                     self.catalog.ordering_type(

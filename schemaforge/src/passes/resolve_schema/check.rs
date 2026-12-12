@@ -512,9 +512,17 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                         &expr.span,
                     ));
                 }
+                if let Some(first) = first {
+                    first.check_source(matches!(
+                        input,
+                        SelectSource::Sequence { .. }
+                    ))?;
+                }
                 let first = first
                     .as_ref()
-                    .map(|key| self.order_key(key, locals))
+                    .map(|first| {
+                        first.try_map_key(|key| self.order_key(key, locals))
+                    })
                     .transpose()?;
                 let order = order
                     .iter()
@@ -737,6 +745,10 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Greater(Box::new(a), Box::new(b))
             }
+            Compute::GreaterEqual(a, b) => {
+                let (a, b) = self.common_type(a, b, locals)?;
+                Compute::GreaterEqual(Box::new(a), Box::new(b))
+            }
             Compute::Less(a, b) => {
                 let (a, b) = self.common_type(a, b, locals)?;
                 Compute::Less(Box::new(a), Box::new(b))
@@ -768,6 +780,9 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             Compute::Exists(value) => {
                 Compute::Exists(Box::new(self.expression(value, None, locals)?))
             }
+            Compute::CountSequence(value) => Compute::CountSequence(Box::new(
+                self.expression(value, None, locals)?,
+            )),
             Compute::QueryCall { query, arguments } => {
                 let (parameters, _) =
                     self.catalog.query(query, arguments.len())?;
@@ -1010,6 +1025,7 @@ pub(crate) fn compute_type<'b, V: 'b>(
             boolean
         }
         Compute::Greater(a, b)
+        | Compute::GreaterEqual(a, b)
         | Compute::Less(a, b)
         | Compute::LessEqual(a, b) => {
             let (ty, span) = type_and_span(a);
@@ -1076,6 +1092,11 @@ pub(crate) fn compute_type<'b, V: 'b>(
                 ));
             }
             boolean
+        }
+        Compute::CountSequence(value) => {
+            let (ty, span) = type_and_span(value);
+            catalog.sequence_element(ty, span)?;
+            Type::Scalar(Scalar::U64)
         }
         Compute::QueryCall { query, arguments } => {
             let (parameters, result) = catalog.query(query, arguments.len())?;
