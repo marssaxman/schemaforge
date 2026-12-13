@@ -331,18 +331,12 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 Statement::Insert(self.insert(insert, locals)?)
             }
             Statement::BulkInsert(bulk) => {
-                let source = self.expression(&bulk.source, None, locals)?;
-                let binding = self.enter_sequence(
-                    &source,
-                    bulk.binding.as_ref(),
-                    locals,
-                )?;
+                let source = self.enter_source(&bulk.source, locals)?;
                 let filter = self.filter(&bulk.filter, locals)?;
                 let insert = self.insert(&bulk.insert, locals)?;
-                locals.leave(binding.as_ref());
+                locals.leave(source.binding());
                 Statement::BulkInsert(BulkInsert {
                     source,
-                    binding,
                     filter,
                     insert,
                 })
@@ -488,22 +482,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 projection,
                 terminal_span,
             } => {
-                let input = match &source.value {
-                    SelectSource::Table(scan) => {
-                        self.enter_row(scan, locals)?;
-                        SelectSource::Table(scan.clone())
-                    }
-                    SelectSource::Sequence { value, binding } => {
-                        let value =
-                            Box::new(self.expression(value, None, locals)?);
-                        let binding = self.enter_sequence(
-                            &value,
-                            binding.as_ref(),
-                            locals,
-                        )?;
-                        SelectSource::Sequence { value, binding }
-                    }
-                };
+                let input = self.enter_source(&source.value, locals)?;
                 let filter = self.filter(filter, locals)?;
                 if first.is_some() && (maybe_one.is_some() || !order.is_empty())
                 {
@@ -529,10 +508,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     .map(|key| self.order_key(key, locals))
                     .collect::<Result<_, _>>()?;
                 let projection = self.expression(projection, None, locals)?;
-                locals.leave(match &input {
-                    SelectSource::Table(scan) => scan.binding.as_ref(),
-                    SelectSource::Sequence { binding, .. } => binding.as_ref(),
-                });
+                locals.leave(input.binding());
                 let element = Box::new(projection.value.ty.clone());
                 let ty = if maybe_one.is_some() || first.is_some() {
                     Type::Optional(element)
@@ -625,6 +601,25 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 descending: key.value.descending,
             },
         ))
+    }
+
+    fn enter_source(
+        &self,
+        source: &SelectSource<Expr<T>, T>,
+        locals: &mut Locals,
+    ) -> Result<SelectSource<Expr>, Diagnostic> {
+        Ok(match source {
+            SelectSource::Table(scan) => {
+                self.enter_row(scan, locals)?;
+                SelectSource::Table(scan.clone())
+            }
+            SelectSource::Sequence { value, binding } => {
+                let value = Box::new(self.expression(value, None, locals)?);
+                let binding =
+                    self.enter_sequence(&value, binding.as_ref(), locals)?;
+                SelectSource::Sequence { value, binding }
+            }
+        })
     }
 
     fn enter_sequence(

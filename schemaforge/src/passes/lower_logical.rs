@@ -95,8 +95,18 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
         }
         schema::Statement::BulkInsert(bulk) => {
             ir::Statement::BulkInsert(schema::BulkInsert {
-                source: value(&bulk.source),
-                binding: bulk.binding.clone(),
+                source: match &bulk.source {
+                    schema::SelectSource::Table(scan) => {
+                        schema::SelectSource::Table(scan.clone())
+                    }
+                    schema::SelectSource::Sequence {
+                        value: input,
+                        binding,
+                    } => schema::SelectSource::Sequence {
+                        value: Box::new(value(input)),
+                        binding: binding.clone(),
+                    },
+                },
                 filter: bulk
                     .filter
                     .as_ref()

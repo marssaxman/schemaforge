@@ -428,8 +428,14 @@ pub(in crate::ir) fn write_bulk_source<'a, V, I>(
     bulk: &'a BulkInsert<V, I>,
     write: impl Fn(&V) -> KdlNode + 'a,
 ) -> impl Iterator<Item = KdlNode> + 'a {
-    once(node("source", [write(&bulk.source)]))
-        .chain(bulk.binding.iter().map(binding))
+    let (source, alias) = match &bulk.source {
+        SelectSource::Table(scan) => (write_scan(scan, None), None),
+        SelectSource::Sequence { value, binding } => {
+            (node("source", [write(value)]), binding.as_ref())
+        }
+    };
+    once(source)
+        .chain(alias.map(binding))
         .chain(write_filter(&bulk.filter, write))
 }
 

@@ -9,7 +9,7 @@ use crate::ir::plan::{
 };
 use crate::ir::schema::{
     Binding, Compute, DeclId, Diagnostic, Field, First, Let, LocalId, OrderKey,
-    Rows, Scalar, SequenceEnd, Take, Type,
+    Rows, Scalar, SelectSource, SequenceEnd, Take, Type,
 };
 
 use super::names::{
@@ -508,14 +508,22 @@ impl<'a> Emitter<'a> {
                 }
                 Statement::BulkInsert(bulk) => {
                     let table = bulk.insert.table.value;
-                    let source =
-                        self.value(&bulk.source, parameters, "        ");
-                    let binding = bulk.binding.as_ref();
-                    writeln!(out, "        let __sf_input = {source};")
-                        .unwrap();
+                    let storage = match &bulk.source {
+                        SelectSource::Table(scan) => {
+                            format!("self.{}", table_name(scan.table.value))
+                        }
+                        SelectSource::Sequence { value, .. } => {
+                            let source =
+                                self.value(value, parameters, "        ");
+                            writeln!(out, "        let __sf_input = {source};")
+                                .unwrap();
+                            "__sf_input".into()
+                        }
+                    };
+                    let binding = bulk.source.binding();
                     self.select_indices(
                         out,
-                        "__sf_input",
+                        &storage,
                         binding,
                         bulk.filter.as_deref(),
                         parameters,
@@ -527,12 +535,7 @@ impl<'a> Emitter<'a> {
                         "            ",
                     );
                     writeln!(out, "        let mut __sf_batch = ::std::vec::Vec::with_capacity(__sf_selected.len());\n        for __sf_index in __sf_selected {{").unwrap();
-                    Self::bind_index(
-                        out,
-                        "__sf_input",
-                        binding,
-                        "            ",
-                    );
+                    Self::bind_index(out, &storage, binding, "            ");
                     writeln!(
                         out,
                         "            __sf_batch.push({row});\n        }}"

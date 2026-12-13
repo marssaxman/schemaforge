@@ -62,7 +62,9 @@ fn block(body: &Block<Statement>) -> Result<(), Diagnostic> {
                 fields(&insert.fields, Context::ReadOnly)?
             }
             Statement::BulkInsert(bulk) => {
-                expression(&bulk.source, Context::ReadOnly)?;
+                if let SelectSource::Sequence { value, .. } = &bulk.source {
+                    expression(value, Context::ReadOnly)?;
+                }
                 if let Some(filter) = &bulk.filter {
                     expression(filter, Context::ReadOnly)?;
                 }

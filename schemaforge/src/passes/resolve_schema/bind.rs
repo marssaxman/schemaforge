@@ -371,10 +371,8 @@ impl Binder<'_, '_> {
                         &stmt.span,
                     ));
                 }
-                let source = self.expression(&from.source, scope)?;
                 let outer = scope.locals.len();
-                let binding =
-                    self.sequence_binding(from.binding.as_ref(), scope)?;
+                let source = self.select_source(from, scope)?;
                 let filter = self.filter(&from.selection, scope)?;
                 let insert = Insert {
                     table: with_span(table_name, table.id),
@@ -383,7 +381,6 @@ impl Binder<'_, '_> {
                 scope.locals.truncate(outer);
                 Statement::BulkInsert(BulkInsert {
                     source,
-                    binding,
                     filter,
                     insert,
                 })
@@ -744,23 +741,7 @@ impl Binder<'_, '_> {
         if let Some(limit) = &selection.limit {
             return Err(unsupported("limit", &limit.span));
         }
-        let alias = from.value.binding.as_ref();
-        let source = match &from.value.source.value {
-            ast::ExprKind::Name(name)
-                if self
-                    .declarations
-                    .symbols
-                    .contains_key(name.value.as_str()) =>
-            {
-                SelectSource::Table(self.scan(name, alias, scope)?)
-            }
-            _ => {
-                let value =
-                    Box::new(self.expression(&from.value.source, scope)?);
-                let binding = self.sequence_binding(alias, scope)?;
-                SelectSource::Sequence { value, binding }
-            }
-        };
+        let source = self.select_source(&from.value, scope)?;
         let filter = self.filter(selection, scope)?;
         let mut order = selection
             .order_by
@@ -819,6 +800,22 @@ impl Binder<'_, '_> {
             projection: Box::new(self.expression(value, scope)?),
             terminal_span: terminal_span.clone(),
         })
+    }
+
+    fn select_source(
+        &self,
+        from: &ast::FromPipelineData,
+        scope: &mut Scope,
+    ) -> Result<SelectSource<Expr<()>, ()>, Diagnostic> {
+        let alias = from.binding.as_ref();
+        if let ast::ExprKind::Name(name) = &from.source.value {
+            if self.declarations.symbols.contains_key(name.value.as_str()) {
+                return self.scan(name, alias, scope).map(SelectSource::Table);
+            }
+        }
+        let value = Box::new(self.expression(&from.source, scope)?);
+        let binding = self.sequence_binding(alias, scope)?;
+        Ok(SelectSource::Sequence { value, binding })
     }
 
     fn sequence_binding(

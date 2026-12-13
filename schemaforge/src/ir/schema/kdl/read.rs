@@ -443,9 +443,18 @@ pub(in crate::ir) fn read_bulk<V, I>(
     read_value: impl Fn(&KdlNode) -> Result<V, Error>,
     read_insert: impl FnOnce(&mut Node) -> Result<I, Error>,
 ) -> Result<BulkInsert<V, I>, Error> {
+    let source = if let Some(from) = node.optional("from", scan)? {
+        SelectSource::Table(from.value)
+    } else {
+        let value = node.child(|raw| wrapper(raw, "source", &read_value))?;
+        let binding = node.optional("binding", binding)?;
+        SelectSource::Sequence {
+            value: Box::new(value),
+            binding,
+        }
+    };
     Ok(BulkInsert {
-        source: node.child(|raw| wrapper(raw, "source", &read_value))?,
-        binding: node.optional("binding", binding)?,
+        source,
         filter: read_filter(node, read_value)?,
         insert: read_insert(node)?,
     })

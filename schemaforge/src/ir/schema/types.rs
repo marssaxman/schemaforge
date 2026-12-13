@@ -249,8 +249,7 @@ impl<V> Take<V> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BulkInsert<V, I, T = Type> {
-    pub source: V,
-    pub binding: Option<Spanned<Binding<T>>>,
+    pub source: SelectSource<V, T>,
     pub filter: Option<Box<V>>,
     pub insert: I,
 }
@@ -262,6 +261,15 @@ pub enum SelectSource<V, T = Type> {
         value: Box<V>,
         binding: Option<Spanned<Binding<T>>>,
     },
+}
+
+impl<V> SelectSource<V> {
+    pub(crate) fn binding(&self) -> Option<&Spanned<Binding>> {
+        match self {
+            Self::Table(scan) => scan.binding.as_ref(),
+            Self::Sequence { binding, .. } => binding.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

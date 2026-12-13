@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::ir::ast::Spanned;
 use crate::ir::schema::{
     Block, Branch, BulkInsert, Call, DeclId, Diagnostic, ExpressionBody,
-    FieldId, Let, OrderKey, Rows, Take, Type,
+    FieldId, Let, OrderKey, Rows, SelectSource, Take, Type,
 };
 use crate::ir::{logical, plan};
 
@@ -190,8 +190,17 @@ impl Planner {
             }
             logical::Statement::BulkInsert(bulk) => {
                 plan::Statement::BulkInsert(BulkInsert {
-                    source: self.value(&bulk.source)?,
-                    binding: bulk.binding.clone(),
+                    source: match &bulk.source {
+                        SelectSource::Table(scan) => {
+                            SelectSource::Table(scan.clone())
+                        }
+                        SelectSource::Sequence { value, binding } => {
+                            SelectSource::Sequence {
+                                value: Box::new(self.value(value)?),
+                                binding: binding.clone(),
+                            }
+                        }
+                    },
                     filter: self.filter(&bulk.filter)?,
                     insert: self.append(&bulk.insert)?,
                 })

@@ -3,7 +3,8 @@ use std::collections::{HashMap, HashSet};
 use crate::ir::ast::Spanned;
 use crate::ir::schema::catalog::{find_field, Catalog, DataKind, Entry};
 use crate::ir::schema::{
-    Binding, DeclId, Diagnostic, Field, First, Let, LocalId, Scalar, Scan, Type,
+    Binding, DeclId, Diagnostic, Field, First, Let, LocalId, Scalar, Scan,
+    SelectSource, Type,
 };
 
 use super::types::*;
@@ -217,30 +218,37 @@ impl Verifier<'_> {
                 }
                 Statement::Update { rows, inputs, .. } => {
                     let table = &rows.source.value.table;
-                    self.enter_rows(&rows.source, scope)?;
+                    self.enter_rows(&rows.source.value, scope)?;
                     self.filter(&rows.filter, scope)?;
                     self.writes(table, inputs, scope, false)?;
                     scope.leave_row(rows.source.value.binding.as_ref());
                 }
                 Statement::Delete { rows, .. } => {
-                    self.enter_rows(&rows.source, scope)?;
+                    self.enter_rows(&rows.source.value, scope)?;
                     self.filter(&rows.filter, scope)?;
                     scope.leave_row(rows.source.value.binding.as_ref());
                 }
                 Statement::Append(append) => self.append(append, scope)?,
                 Statement::BulkInsert(bulk) => {
-                    self.value(&bulk.source, scope)?;
-                    self.catalog.sequence_binding(
-                        &bulk.source.value.ty,
-                        &bulk.source.span,
-                        bulk.binding.as_ref(),
-                    )?;
-                    if let Some(binding) = &bulk.binding {
-                        scope.bind(binding)?;
+                    match &bulk.source {
+                        SelectSource::Table(scan) => {
+                            self.enter_rows(scan, scope)?
+                        }
+                        SelectSource::Sequence { value, binding } => {
+                            self.value(value, scope)?;
+                            self.catalog.sequence_binding(
+                                &value.value.ty,
+                                &value.span,
+                                binding.as_ref(),
+                            )?;
+                            if let Some(binding) = binding {
+                                scope.bind(binding)?;
+                            }
+                        }
                     }
                     self.filter(&bulk.filter, scope)?;
                     self.append(&bulk.insert, scope)?;
-                    scope.leave_row(bulk.binding.as_ref());
+                    scope.leave_row(bulk.source.binding());
                 }
                 Statement::ReturnTake(take) => {
                     let Some(result) = result else {
@@ -327,7 +335,7 @@ impl Verifier<'_> {
                 &source.span,
             ));
         }
-        self.enter_rows(source, scope)?;
+        self.enter_rows(&source.value, scope)?;
         self.filter(&take.rows.filter, scope)?;
         for key in &take.order {
             let value = &key.value.value;
@@ -393,12 +401,12 @@ impl Verifier<'_> {
 
     fn enter_rows(
         &self,
-        source: &Spanned<Scan>,
+        source: &Scan,
         scope: &mut Scope,
     ) -> Result<(), Diagnostic> {
-        let table = &source.value.table;
+        let table = &source.table;
         self.catalog.table(table.value, &table.span)?;
-        if let Some(binding) = &source.value.binding {
+        if let Some(binding) = &source.binding {
             self.catalog.expect_type(
                 &Type::Row(table.value),
                 &binding.value.ty.value,
@@ -480,7 +488,7 @@ impl Verifier<'_> {
                 self.catalog.expect_type(&expected, ty, &op.span)
             }
             ValueKind::Count(rows) | ValueKind::ExistsRows(rows) => {
-                self.enter_rows(&rows.source, scope)?;
+                self.enter_rows(&rows.source.value, scope)?;
                 self.filter(&rows.filter, scope)?;
                 scope.leave_row(rows.source.value.binding.as_ref());
                 self.catalog.expect_type(

@@ -44,6 +44,11 @@ fn mpd_preserves_occurrence_identity_and_independent_queue_orders() {
 }
 
 #[test]
+fn libtorrent_counts_piece_memberships_and_rolls_back_failed_bulk_insert() {
+    build_and_run_host("libtorrent", "piece_availability", "schemaforge");
+}
+
+#[test]
 fn sequence_selectors_preserve_order_and_pipeline_evaluation() {
     build_and_run_host(
         "sequence_selection",

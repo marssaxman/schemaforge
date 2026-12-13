@@ -81,6 +81,11 @@ fn mpd_round_trips_through_the_public_passes() {
 }
 
 #[test]
+fn libtorrent_round_trips_through_the_public_passes() {
+    round_trip(&fixture("libtorrent").join("piece_availability.schemaforge"));
+}
+
+#[test]
 fn sequence_selection_round_trips_through_the_public_passes() {
     round_trip(
         &fixture("sequence_selection").join("sequence_selection.schemaforge"),
