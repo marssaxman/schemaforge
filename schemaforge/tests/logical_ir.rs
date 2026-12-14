@@ -15,6 +15,98 @@ const SCHEMA: &str = include_str!(
 const LOGICAL: &str = include_str!(
     "../../schemaforge-cli/tests/fixtures/end-to-end/people/people_demo.logical.kdl"
 );
+const DECLARATIONS_AND_VALUES: &str = include_str!(
+    "../testdata/passes/lower-logical/declarations-and-values.schema.kdl"
+);
+const PREDICATES_AND_COUNT: &str = include_str!(
+    "../testdata/passes/lower-logical/predicates-and-count.schema.kdl"
+);
+
+fn assert_logical_fixture(input: &str, expected: &str) {
+    let pass = find_pass("lower-logical").unwrap();
+    let output = (pass.run)(input).unwrap();
+    assert_eq!(
+        logical::parse_kdl(&output).unwrap(),
+        logical::parse_kdl(expected).unwrap()
+    );
+}
+
+#[test]
+fn lowers_declarations_and_values_from_schema_kdl() {
+    assert_logical_fixture(
+        DECLARATIONS_AND_VALUES,
+        include_str!(
+            "../testdata/passes/lower-logical/declarations-and-values.logical.kdl"
+        ),
+    );
+}
+
+#[test]
+fn lowers_predicates_and_count_from_schema_kdl() {
+    assert_logical_fixture(
+        PREDICATES_AND_COUNT,
+        include_str!(
+            "../testdata/passes/lower-logical/predicates-and-count.logical.kdl"
+        ),
+    );
+}
+
+#[test]
+fn rejects_invalid_values_at_the_schema_kdl_boundary() {
+    let pass = find_pass("lower-logical").unwrap();
+    for (original, malformed, message, span, related) in [
+        (
+            r#"query 62 span="475..481""#,
+            r#"query 999 span="475..481""#,
+            "unknown declaration ID 999",
+            475..481,
+            None,
+        ),
+        (
+            r#"query 62 span="475..481""#,
+            r#"query 21 span="475..481""#,
+            "expected a query",
+            475..481,
+            Some(53..58),
+        ),
+        (
+            r#"member 4 span="488..493""#,
+            r#"member 999 span="488..493""#,
+            "unknown field ID 999",
+            488..493,
+            None,
+        ),
+        (
+            r#"local 27 span="519..524" { type { scalar "i16"; }; }"#,
+            r#"local 27 span="519..524" { type { scalar "u16"; }; }"#,
+            "expected type i16, found u16",
+            519..524,
+            None,
+        ),
+        (
+            r#"local 38 span="630..636""#,
+            r#"local 61 span="630..636""#,
+            "local ID is outside its binding scope",
+            630..636,
+            None,
+        ),
+    ] {
+        let input = DECLARATIONS_AND_VALUES.replacen(original, malformed, 1);
+        let error = (pass.run)(&input).unwrap_err();
+        let Error::Schema(diagnostic) = error else {
+            panic!("expected a schema diagnostic for {malformed}, got {error}");
+        };
+        assert_eq!(
+            diagnostic,
+            schema::Diagnostic {
+                message: message.into(),
+                span: Some(span),
+                related,
+            },
+            "for {malformed}"
+        );
+    }
+}
 
 fn lower(source: &str) -> logical::LogicalIr {
     let ast =

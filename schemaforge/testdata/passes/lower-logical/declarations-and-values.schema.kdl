@@ -1,0 +1,165 @@
+schema span="0..800" {
+    name "value_shapes" span="18..30"
+    opaque 53 span="32..47" {
+        name "Payload" span="39..46"
+    }
+    enum 21 span="48..88" {
+        name "State" span="53..58"
+        name "Ready" span="62..67"
+        name "Pending" span="69..76"
+    }
+    table 8 span="90..161" {
+        name "Entry" span="96..101"
+        identity 6 span="104..115" {
+            name "id" span="113..115"
+            ref 8
+        }
+        field 17 { name "title"; scalar "text"; }
+        field 4 { name "score"; scalar "i16"; }
+        unique span="144..159" {
+            field 17 span="145..150"
+            field 4 span="152..157"
+        }
+    }
+    record 34 span="163..264" {
+        name "Summary" span="168..175"
+        field 2 { name "label"; scalar "text"; }
+        field 9 { name "status"; named 21; }
+        field 4 { name "owner"; ref 8; }
+        field 1 { name "payload"; opaque 53 span="215..222"; }
+        field 11 { name "amount"; optional { scalar "i16"; }; }
+        field 19 { name "visible"; scalar "bool"; }
+    }
+    proc 94 span="265..298" {
+        name "keep_ref" span="270..278"
+        parameters {
+            binding 13 { name "entry"; ref 8 span="279..285"; }
+        }
+        result { ref 8 span="286..290"; }
+        block span="291..298" {
+            return span="292..297" {
+                local 13 { type { ref 8; }; }
+            }
+        }
+    }
+    query 62 span="300..395" {
+        name "adjust" span="306..312"
+        parameters {
+            binding 8 { name "base"; scalar "i16"; }
+            binding 2 { name "offset"; scalar "i16"; }
+        }
+        result { scalar "i16" span="342..345"; }
+        subtract span="348..385" {
+            type { scalar "i16"; }
+            local 8 span="349..353" { type { scalar "i16"; }; }
+            add span="357..384" {
+                type { scalar "i16"; }
+                local 2 span="358..364" { type { scalar "i16"; }; }
+                integer "10" span="367..369" { type { scalar "i16"; }; }
+            }
+        }
+    }
+    query 71 span="397..755" {
+        name "summarize" span="403..412"
+        parameters {
+            binding 14 span="413..424" { name "entry"; row 8; }
+            binding 5 span="426..442" { name "payload"; opaque 53; }
+        }
+        result { named 34 span="447..454"; }
+        expression-body span="455..755" {
+            type { named 34; }
+            bindings {
+                let 27 span="458..500" {
+                    name "delta" span="462..467"
+                    annotation { scalar "i16" span="469..472"; }
+                    query-call span="475..499" {
+                        type { scalar "i16"; }
+                        query 62 span="475..481"
+                        field span="482..493" {
+                            type { scalar "i16"; }
+                            member 4 span="488..493"
+                            local 14 span="482..487" { type { row 8; }; }
+                        }
+                        integer "-3" span="495..497" { type { scalar "i16"; }; }
+                    }
+                }
+                let 38 span="503..605" {
+                    name "amount" span="507..513"
+                    if span="516..604" {
+                        type { optional { scalar "i16"; }; }
+                        greater span="519..528" {
+                            type { scalar "bool"; }
+                            local 27 span="519..524" { type { scalar "i16"; }; }
+                            integer "1" span="527..528" { type { scalar "i16"; }; }
+                        }
+                        expression-body span="533..592" {
+                            type { optional { scalar "i16"; }; }
+                            bindings {
+                                let 61 span="540..570" {
+                                    name "value" span="544..549"
+                                    some span="552..569" {
+                                        type { optional { scalar "i16"; }; }
+                                        local 27 span="557..562" { type { scalar "i16"; }; }
+                                    }
+                                }
+                            }
+                            local 61 span="577..582" { type { optional { scalar "i16"; }; }; }
+                        }
+                        none span="600..604" { type { optional { scalar "i16"; }; }; }
+                    }
+                }
+            }
+            construct span="608..750" {
+                type { named 34; }
+                record 34 span="608..615"
+                assign span="621..636" {
+                    field 11 span="621..627"
+                    local 38 span="630..636" { type { optional { scalar "i16"; }; }; }
+                }
+                assign span="639..654" {
+                    field 4 span="639..644"
+                    field span="647..654" {
+                        type { ref 8; }
+                        member 6 span="652..654"
+                        local 14 span="647..651" { type { row 8; }; }
+                    }
+                }
+                assign span="657..681" {
+                    field 9 span="657..663"
+                    enum-member span="666..677" {
+                        type { named 21; }
+                        enum 21 span="666..671"
+                        name "Ready" span="672..677"
+                    }
+                }
+                assign span="684..701" {
+                    field 1 span="684..691"
+                    local 5 span="694..701" { type { opaque 53; }; }
+                }
+                assign span="704..720" {
+                    field 2 span="704..709"
+                    text "checked" span="711..720" { type { scalar "text"; }; }
+                }
+                assign span="723..737" {
+                    field 19 span="723..730"
+                    bool true span="733..737" { type { scalar "bool"; }; }
+                }
+            }
+        }
+    }
+    query 84 span="756..800" {
+        name "read_amount"
+        parameters {
+            binding 3 { name "summary"; named 34; }
+        }
+        result { scalar "i16"; }
+        require {
+            type { scalar "i16"; }
+            field {
+                type { optional { scalar "i16"; }; }
+                member 11
+                local 3 { type { named 34; }; }
+            }
+        }
+    }
+}

@@ -1,0 +1,80 @@
+logical {
+    name "sequence_values"
+    query 23 {
+        name "choose_count"
+        parameters {
+            binding 10 { name "needle"; scalar "u8"; }
+            binding 3 { name "bound"; scalar "u8"; }
+            binding 14 { name "choices"; seq { scalar "u8"; }; }
+            binding 6 { name "override"; optional { scalar "u64"; }; }
+        }
+        result { scalar "u64"; }
+        if {
+            type { scalar "u64"; }
+            and {
+                type { scalar "bool"; }
+                in {
+                    type { scalar "bool"; }
+                    local 10 { type { scalar "u8"; }; }
+                    local 14 { type { seq { scalar "u8"; }; }; }
+                }
+                or {
+                    type { scalar "bool"; }
+                    and {
+                        type { scalar "bool"; }
+                        less {
+                            type { scalar "bool"; }
+                            local 10 { type { scalar "u8"; }; }
+                            local 3 { type { scalar "u8"; }; }
+                        }
+                        less-equal {
+                            type { scalar "bool"; }
+                            local 3 { type { scalar "u8"; }; }
+                            integer "200" { type { scalar "u8"; }; }
+                        }
+                    }
+                    and {
+                        type { scalar "bool"; }
+                        greater-equal {
+                            type { scalar "bool"; }
+                            local 10 { type { scalar "u8"; }; }
+                            local 3 { type { scalar "u8"; }; }
+                        }
+                        not-equal {
+                            type { scalar "bool"; }
+                            local 10 { type { scalar "u8"; }; }
+                            integer "255" { type { scalar "u8"; }; }
+                        }
+                    }
+                }
+            }
+            count-sequence {
+                type { scalar "u64"; }
+                local 14 { type { seq { scalar "u8"; }; }; }
+            }
+            if {
+                type { scalar "u64"; }
+                and {
+                    type { scalar "bool"; }
+                    not {
+                        type { scalar "bool"; }
+                        equal {
+                            type { scalar "bool"; }
+                            local 10 { type { scalar "u8"; }; }
+                            local 3 { type { scalar "u8"; }; }
+                        }
+                    }
+                    exists {
+                        type { scalar "bool"; }
+                        local 6 { type { optional { scalar "u64"; }; }; }
+                    }
+                }
+                require {
+                    type { scalar "u64"; }
+                    local 6 { type { optional { scalar "u64"; }; }; }
+                }
+                integer "18446744073709551615" { type { scalar "u64"; }; }
+            }
+        }
+    }
+}
