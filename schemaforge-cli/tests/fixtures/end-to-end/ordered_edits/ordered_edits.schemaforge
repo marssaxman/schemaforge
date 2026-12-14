@@ -1,0 +1,57 @@
+dialect 1;
+schema ordered_edits;
+
+table Entry {
+  number: i64,
+  priority: i64,
+  score: optional<i64>,
+  unique (number),
+}
+
+proc add(number: i64, priority: i64, score: optional<i64>) {
+  insert Entry { number = number, priority = priority, score = score };
+}
+
+query scores() -> seq<optional<i64>> {
+  from entry in Entry order by entry.number select entry.score
+}
+
+query best_score() -> optional<i64> {
+  from entry in Entry
+  order by entry.priority desc, entry.number asc
+  select first require entry.score
+}
+
+query last_number() -> optional<i64> {
+  from entry in Entry
+  order by entry.priority desc, entry.number asc
+  select last entry.number
+}
+
+query first_with_checked_key() -> optional<i64> {
+  from entry in Entry
+  order by entry.priority desc, require entry.score asc
+  select first entry.number
+}
+
+proc change_best(maximum: i64) {
+  update just_one entry in Entry
+  order by entry.priority desc, entry.number asc
+  limit maximum
+  set score = some(require entry.score + 1);
+}
+
+proc change_with_checked_key() {
+  update entry in Entry
+  order by entry.priority desc, require entry.score asc
+  limit 0
+  set score = some(0);
+}
+
+proc clear_scores() {
+  update Entry limit 18446744073709551615 set score = none;
+}
+
+proc reject_negative_literal() {
+  update Entry limit (-1) set score = none;
+}

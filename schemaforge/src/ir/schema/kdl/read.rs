@@ -157,11 +157,9 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         "if" => Statement::If(read_if(&mut node, expression, statement)?),
         "assert" => Statement::Assert(node.child(expression)?),
         "call" => Statement::Call(read_call(&mut node, expression)?),
-        "update" => Statement::Update {
-            rows: read_rows(&mut node, expression)?,
-            just_one: node.optional("just-one", read_just_one)?,
-            fields: node.children(assignment)?,
-        },
+        "update" => {
+            Statement::Update(read_update(&mut node, expression, assignment)?)
+        }
         "delete" => Statement::Delete {
             rows: read_rows(&mut node, expression)?,
             just_one: node.optional("just-one", read_just_one)?,
@@ -354,7 +352,7 @@ pub(in crate::ir) fn read_filter<V>(
 
 pub(in crate::ir) fn read_first<V>(
     raw: &KdlNode,
-    read: impl FnOnce(&KdlNode) -> Result<V, Error>,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
 ) -> Result<First<V>, Error> {
     let mut node = Node::named(raw, "first")?;
     let descending = match node.string()? {
@@ -364,12 +362,21 @@ pub(in crate::ir) fn read_first<V>(
         "back" => {
             return Ok(First::InSequence(node.finish(SequenceEnd::Back)?))
         }
+        "keys" => {
+            let keys = read_order(&mut node, read)?;
+            if keys.len() < 2 {
+                return Err(node.error("expected at least two order keys"));
+            }
+            return Ok(First::ByKeys(node.finish(keys)?.value));
+        }
         "asc" => false,
         "desc" => true,
-        _ => return Err(node.error("expected front, back, asc or desc")),
+        _ => return Err(node.error("expected front, back, keys, asc or desc")),
     };
     let value = Box::new(node.child(read)?);
-    Ok(First::ByKey(node.finish(OrderKey { value, descending })?))
+    Ok(First::ByKeys(vec![
+        node.finish(OrderKey { value, descending })?
+    ]))
 }
 
 pub(in crate::ir) fn read_order<V>(
@@ -408,6 +415,32 @@ pub(in crate::ir) fn read_take<V>(
         rows: read_rows(node, &read)?,
         maybe_one: node.optional("maybe-one", read_selector)?,
         order: node.children(|raw| read_order_key(raw, "order-key", &read))?,
+    })
+}
+
+pub(in crate::ir) fn read_update<V, W>(
+    node: &mut Node,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
+    read_field: impl FnMut(&KdlNode) -> Result<Spanned<W>, Error>,
+) -> Result<Update<V, W>, Error> {
+    Ok(Update {
+        rows: read_rows(node, &read)?,
+        just_one: node.optional("just-one", read_just_one)?,
+        order: read_order(node, &read)?,
+        limit: node.optional("limit", |raw| {
+            let mut node = Node::named(raw, "limit")?;
+            if node.has_children() {
+                let value = node.child(&read)?;
+                node.finish(())?;
+                Ok(Limit::Value(Box::new(value)))
+            } else {
+                let value = integer_literal(&mut node)?
+                    .integer_value()
+                    .expect("decoded integer literal");
+                Ok(Limit::Literal(node.finish(value)?))
+            }
+        })?,
+        fields: node.children(read_field)?,
     })
 }
 

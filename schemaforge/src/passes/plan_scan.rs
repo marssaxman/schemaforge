@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::ir::ast::Spanned;
 use crate::ir::schema::{
     Block, Branch, BulkInsert, Call, DeclId, Diagnostic, ExpressionBody,
-    FieldId, Let, OrderKey, Rows, SelectSource, Take, Type,
+    FieldId, Let, OrderKey, Rows, SelectSource, Take, Type, Update,
 };
 use crate::ir::{logical, plan};
 
@@ -170,15 +170,26 @@ impl Planner {
                     .map(|value| self.value(value))
                     .collect::<Result<_, _>>()?,
             }),
-            logical::Statement::Update {
-                rows,
-                just_one,
-                fields,
-            } => plan::Statement::Update {
-                rows: self.rows(rows)?,
-                just_one: just_one.clone(),
-                inputs: self.writes(rows.source.value.table.value, fields)?,
-            },
+            logical::Statement::Update(update) => {
+                plan::Statement::Update(Update {
+                    rows: self.rows(&update.rows)?,
+                    order: update
+                        .order
+                        .iter()
+                        .map(|key| self.order_key(key))
+                        .collect::<Result<_, _>>()?,
+                    limit: update
+                        .limit
+                        .as_ref()
+                        .map(|limit| limit.try_map(|value| self.value(value)))
+                        .transpose()?,
+                    just_one: update.just_one.clone(),
+                    fields: self.writes(
+                        update.rows.source.value.table.value,
+                        &update.fields,
+                    )?,
+                })
+            }
             logical::Statement::Delete { rows, just_one } => {
                 plan::Statement::Delete {
                     rows: self.rows(rows)?,
@@ -345,7 +356,7 @@ impl Planner {
                     first: first
                         .as_ref()
                         .map(|first| {
-                            first.try_map_key(|key| self.order_key(key))
+                            first.try_map_keys(|key| self.order_key(key))
                         })
                         .transpose()?,
                     order: order

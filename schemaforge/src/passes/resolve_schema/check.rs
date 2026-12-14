@@ -280,40 +280,57 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     arguments,
                 })
             }
-            Statement::Update {
-                rows,
-                just_one,
-                fields,
-            } => {
-                if fields.is_empty() {
+            Statement::Update(update) => {
+                if update.fields.is_empty() {
                     return Err(Diagnostic::new(
                         "an update needs a field assignment",
                         &stmt.span,
                     ));
                 }
-                let source = &rows.source;
+                let source = &update.rows.source;
                 let members = self.catalog.table(
                     source.value.table.value,
                     &source.value.table.span,
                 )?;
                 self.enter_row(&source.value, locals)?;
-                let filter = self.filter(&rows.filter, locals)?;
+                let filter = self.filter(&update.rows.filter, locals)?;
+                let order = update
+                    .order
+                    .iter()
+                    .map(|key| self.order_key(key, locals))
+                    .collect::<Result<_, _>>()?;
                 let fields = self.assignments(
                     members,
-                    fields,
+                    &update.fields,
                     &source.span,
                     locals,
                     false,
                 )?;
                 self.leave_row(source, locals);
-                Statement::Update {
-                    just_one: just_one.clone(),
+                let limit = update
+                    .limit
+                    .as_ref()
+                    .map(|limit| {
+                        let limit = limit.try_map(|value| {
+                            let value = self.expression(value, None, locals)?;
+                            self.catalog
+                                .limit_type(&value.value.ty, &value.span)?;
+                            Ok(value)
+                        })?;
+                        limit.verify(|_| Ok(()))?;
+                        Ok(limit)
+                    })
+                    .transpose()?;
+                Statement::Update(Update {
+                    just_one: update.just_one.clone(),
+                    order,
+                    limit,
                     rows: Rows {
                         source: source.clone(),
                         filter,
                     },
                     fields,
-                }
+                })
             }
             Statement::Delete { rows, just_one } => {
                 self.enter_row(&rows.source.value, locals)?;
@@ -500,7 +517,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 let first = first
                     .as_ref()
                     .map(|first| {
-                        first.try_map_key(|key| self.order_key(key, locals))
+                        first.try_map_keys(|key| self.order_key(key, locals))
                     })
                     .transpose()?;
                 let order = order

@@ -311,26 +311,40 @@ impl Binder<'_, '_> {
                 assignments,
             } => {
                 let table = self.table(&target.value.table)?;
+                let limit = selection
+                    .limit
+                    .as_deref()
+                    .map(|value| self.limit(value, scope))
+                    .transpose()?;
                 let outer = scope.locals.len();
-                let rows = self.rows(
-                    target,
+                let source = self.scan(
                     &target.value.table,
                     target.value.binding.as_ref(),
-                    selection,
                     scope,
-                    false,
                 )?;
+                let rows = Rows {
+                    source: Box::new(with_span(target, source)),
+                    filter: self.filter(selection, scope)?,
+                };
+                let order = selection
+                    .order_by
+                    .iter()
+                    .flat_map(|keys| &keys.value)
+                    .map(|key| self.order_key(key, scope))
+                    .collect::<Result<_, _>>()?;
                 let fields = self.assignments(table, assignments, scope)?;
                 scope.locals.truncate(outer);
                 let just_one = edit_selector(
                     cardinality.as_ref(),
                     ast::Cardinality::JustOne,
                 )?;
-                Statement::Update {
+                Statement::Update(Update {
                     rows,
+                    order,
+                    limit,
                     just_one,
                     fields,
-                }
+                })
             }
             ast::StmtKind::Delete {
                 cardinality,
@@ -770,16 +784,11 @@ impl Binder<'_, '_> {
                             "first or last requires order by on a table source",
                             &mode.span,
                         )),
-                        1 => {
-                            let mut key = order.pop().unwrap();
-                            key.value.descending ^= last;
-                            First::ByKey(key)
-                        }
                         _ => {
-                            return Err(unsupported(
-                                "first or last with multiple sort keys",
-                                &mode.span,
-                            ))
+                            for key in &mut order {
+                                key.value.descending ^= last;
+                            }
+                            First::ByKeys(std::mem::take(&mut order))
                         }
                     });
                 }
@@ -836,6 +845,40 @@ impl Binder<'_, '_> {
                 ))
             })
             .transpose()
+    }
+
+    fn limit(
+        &self,
+        value: &ast::Expr,
+        scope: &mut Scope,
+    ) -> Result<Limit<Expr<()>>, Diagnostic> {
+        let mut count = value;
+        while let ast::ExprKind::Group(body) = &count.value {
+            if !body.value.bindings.is_empty() {
+                break;
+            }
+            count = &body.value.result;
+        }
+        let (operand, sign) = match &count.value {
+            ast::ExprKind::Unary { operator, operand }
+                if operator.value == ast::UnaryOp::Negate =>
+            {
+                (operand.as_ref(), -1)
+            }
+            _ => (count, 1),
+        };
+        let ast::ExprKind::Integer(digits) = &operand.value else {
+            return self
+                .expression(value, scope)
+                .map(|value| Limit::Value(Box::new(value)));
+        };
+        let magnitude = digits.parse::<u64>().map_err(|_| {
+            Diagnostic::new("integer literal exceeds u64", &operand.span)
+        })?;
+        Ok(Limit::Literal(with_span(
+            value,
+            sign * i128::from(magnitude),
+        )))
     }
 
     fn order_key(

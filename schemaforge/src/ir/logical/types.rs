@@ -4,6 +4,7 @@ use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
     Binding, Branch, BulkInsert, Call, Compute, DeclId, ExpressionBody, Field,
     FieldId, First, Let, Literal, LocalId, OrderKey, Rows, Table, Take, Type,
+    Update,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,11 +45,7 @@ pub enum Statement {
     If(Branch<ValueOp, Self>),
     Assert(ValueOp),
     Call(Call<ValueOp>),
-    Update {
-        rows: Rows<ValueOp>,
-        just_one: Option<Spanned<()>>,
-        fields: Vec<Spanned<FieldValue>>,
-    },
+    Update(Update<ValueOp, FieldValue>),
     Delete {
         rows: Rows<ValueOp>,
         just_one: Option<Spanned<()>>,

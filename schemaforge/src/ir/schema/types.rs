@@ -172,24 +172,26 @@ pub struct OrderKey<V> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum First<V> {
-    ByKey(Spanned<OrderKey<V>>),
+    ByKeys(Vec<Spanned<OrderKey<V>>>),
     InSequence(Spanned<SequenceEnd>),
 }
 
 impl<V> First<V> {
-    pub(crate) fn key(&self) -> Option<&Spanned<OrderKey<V>>> {
+    pub(crate) fn keys(&self) -> &[Spanned<OrderKey<V>>] {
         match self {
-            Self::ByKey(key) => Some(key),
-            Self::InSequence(_) => None,
+            Self::ByKeys(keys) => keys,
+            Self::InSequence(_) => &[],
         }
     }
 
-    pub(crate) fn try_map_key<U, E>(
+    pub(crate) fn try_map_keys<U, E>(
         &self,
-        map: impl FnOnce(&Spanned<OrderKey<V>>) -> Result<Spanned<OrderKey<U>>, E>,
+        map: impl FnMut(&Spanned<OrderKey<V>>) -> Result<Spanned<OrderKey<U>>, E>,
     ) -> Result<First<U>, E> {
         Ok(match self {
-            Self::ByKey(key) => First::ByKey(map(key)?),
+            Self::ByKeys(keys) => {
+                First::ByKeys(keys.iter().map(map).collect::<Result<_, E>>()?)
+            }
             Self::InSequence(end) => First::InSequence(end.clone()),
         })
     }
@@ -199,6 +201,10 @@ impl<V> First<V> {
         sequence: bool,
     ) -> Result<(), Diagnostic> {
         match self {
+            Self::ByKeys(keys) if keys.is_empty() => Err(Diagnostic::new(
+                "ordered selection requires a sort key",
+                &None,
+            )),
             Self::InSequence(end) if !sequence => Err(Diagnostic::new(
                 "selection in sequence order requires a sequence source",
                 &end.span,
@@ -243,6 +249,51 @@ impl<V> Take<V> {
             Type::Optional(row)
         } else {
             Type::Seq(row)
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Update<V, W> {
+    pub rows: Rows<V>,
+    pub order: Vec<Spanned<OrderKey<V>>>,
+    pub limit: Option<Limit<V>>,
+    pub just_one: Option<Spanned<()>>,
+    pub fields: Vec<Spanned<W>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Limit<V> {
+    Literal(Spanned<i128>),
+    Value(Box<V>),
+}
+
+impl<V> Limit<V> {
+    pub(crate) fn try_map<U, E>(
+        &self,
+        map: impl FnOnce(&V) -> Result<U, E>,
+    ) -> Result<Limit<U>, E> {
+        Ok(match self {
+            Self::Literal(value) => Limit::Literal(value.clone()),
+            Self::Value(value) => Limit::Value(Box::new(map(value)?)),
+        })
+    }
+
+    pub(crate) fn verify(
+        &self,
+        check_value: impl FnOnce(&V) -> Result<(), Diagnostic>,
+    ) -> Result<(), Diagnostic> {
+        match self {
+            Self::Literal(value) => {
+                Literal::from_integer(value.value).ok_or_else(|| {
+                    Diagnostic::new(
+                        "integer literal exceeds u64 magnitude",
+                        &value.span,
+                    )
+                })?;
+                Ok(())
+            }
+            Self::Value(value) => check_value(value),
         }
     }
 }
@@ -398,11 +449,7 @@ pub enum Statement<T: ExpressionType = Type> {
     Call(Call<Expr<T>>),
     Insert(Insert<T>),
     BulkInsert(BulkInsert<Expr<T>, Insert<T>, T>),
-    Update {
-        rows: Rows<Expr<T>>,
-        just_one: Option<Spanned<()>>,
-        fields: Vec<Spanned<Assignment<T>>>,
-    },
+    Update(Update<Expr<T>, Assignment<T>>),
     Delete {
         rows: Rows<Expr<T>>,
         just_one: Option<Spanned<()>>,

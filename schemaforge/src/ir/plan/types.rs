@@ -4,6 +4,7 @@ use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
     Binding, Branch, BulkInsert, Call, Compute, DeclId, ExpressionBody, Field,
     FieldId, First, Let, Literal, LocalId, OrderKey, Rows, Take, Type, Unique,
+    Update,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,11 +66,7 @@ pub enum Statement {
     LetInsert(Let<Spanned<Append>>),
     LetTake(Let<Spanned<Take<ValueOp>>>),
     ReturnTake(Spanned<Take<ValueOp>>),
-    Update {
-        rows: Rows<ValueOp>,
-        just_one: Option<Spanned<()>>,
-        inputs: Vec<Spanned<SlotValue>>,
-    },
+    Update(Update<ValueOp, SlotValue>),
     Delete {
         rows: Rows<ValueOp>,
         just_one: Option<Spanned<()>>,
@@ -179,7 +176,7 @@ fn edits(statement: &Statement) -> bool {
         | Statement::Append(_)
         | Statement::LetInsert(_)
         | Statement::BulkInsert(_)
-        | Statement::Update { .. }
+        | Statement::Update(_)
         | Statement::Delete { .. } => true,
         _ => false,
     }

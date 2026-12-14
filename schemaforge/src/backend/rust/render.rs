@@ -94,6 +94,7 @@ pub enum Error {
     ExpectedOne { matches: usize, span: Option<(usize, usize)> },
     MultipleMatches { span: Option<(usize, usize)> },
     CountOverflow { span: Option<(usize, usize)> },
+    NegativeLimit { span: Option<(usize, usize)> },
     IntegerOverflow { span: Option<(usize, usize)> },
     WrongStore,
     StoredReference {

@@ -9,7 +9,7 @@ use crate::ir::schema::kdl::read::{
     table,
 };
 use crate::ir::schema::kdl::read::{
-    read_bulk, read_expression_body, read_first, read_order,
+    read_bulk, read_expression_body, read_first, read_order, read_update,
 };
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId, Take};
 use crate::Error;
@@ -95,11 +95,9 @@ fn statement(raw: &KdlNode) -> Result<Spanned<Statement>, Error> {
         "if" => Statement::If(read_if(&mut node, value, statement)?),
         "assert" => Statement::Assert(node.child(value)?),
         "call" => Statement::Call(read_call(&mut node, value)?),
-        "update" => Statement::Update {
-            rows: read_rows(&mut node, value)?,
-            just_one: node.optional("just-one", read_just_one)?,
-            inputs: node.children(slot_value)?,
-        },
+        "update" => {
+            Statement::Update(read_update(&mut node, value, slot_value)?)
+        }
         "delete" => Statement::Delete {
             rows: read_rows(&mut node, value)?,
             just_one: node.optional("just-one", read_just_one)?,

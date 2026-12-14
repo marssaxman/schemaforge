@@ -77,15 +77,21 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
             procedure: call.procedure.clone(),
             arguments: call.arguments.iter().map(value).collect(),
         }),
-        schema::Statement::Update {
-            rows,
-            just_one,
-            fields,
-        } => ir::Statement::Update {
-            just_one: just_one.clone(),
-            rows: lower_rows(rows),
-            fields: fields.iter().map(field_value).collect(),
-        },
+        schema::Statement::Update(update) => {
+            ir::Statement::Update(schema::Update {
+                rows: lower_rows(&update.rows),
+                order: update.order.iter().map(lower_order_key).collect(),
+                limit: update.limit.as_ref().map(|limit| {
+                    limit
+                        .try_map(|input| {
+                            Ok::<_, std::convert::Infallible>(value(input))
+                        })
+                        .unwrap()
+                }),
+                just_one: update.just_one.clone(),
+                fields: update.fields.iter().map(field_value).collect(),
+            })
+        }
         schema::Statement::Delete { rows, just_one } => ir::Statement::Delete {
             rows: lower_rows(rows),
             just_one: just_one.clone(),
@@ -194,7 +200,7 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
                     filter: filter.as_ref().map(|item| Box::new(value(item))),
                     first: first.as_ref().map(|first| {
                         first
-                            .try_map_key(|key| {
+                            .try_map_keys(|key| {
                                 Ok::<_, std::convert::Infallible>(
                                     lower_order_key(key),
                                 )

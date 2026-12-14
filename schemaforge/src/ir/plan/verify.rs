@@ -216,12 +216,25 @@ impl Verifier<'_> {
                         span: statement.span.clone(),
                     })?;
                 }
-                Statement::Update { rows, inputs, .. } => {
-                    let table = &rows.source.value.table;
-                    self.enter_rows(&rows.source.value, scope)?;
-                    self.filter(&rows.filter, scope)?;
-                    self.writes(table, inputs, scope, false)?;
-                    scope.leave_row(rows.source.value.binding.as_ref());
+                Statement::Update(update) => {
+                    let source = &update.rows.source.value;
+                    self.enter_rows(source, scope)?;
+                    self.filter(&update.rows.filter, scope)?;
+                    for key in &update.order {
+                        let value = &key.value.value;
+                        self.value(value, scope)?;
+                        self.catalog
+                            .ordering_type(&value.value.ty, &value.span)?;
+                    }
+                    self.writes(&source.table, &update.fields, scope, false)?;
+                    scope.leave_row(source.binding.as_ref());
+                    if let Some(limit) = &update.limit {
+                        limit.verify(|value| {
+                            self.value(value, scope)?;
+                            self.catalog
+                                .limit_type(&value.value.ty, &value.span)
+                        })?;
+                    }
                 }
                 Statement::Delete { rows, .. } => {
                     self.enter_rows(&rows.source.value, scope)?;
@@ -637,9 +650,8 @@ impl Verifier<'_> {
                 for key in projection
                     .value
                     .first
-                    .as_ref()
-                    .and_then(First::key)
-                    .into_iter()
+                    .iter()
+                    .flat_map(First::keys)
                     .chain(&projection.value.order)
                 {
                     self.value(&key.value.value, scope)?;

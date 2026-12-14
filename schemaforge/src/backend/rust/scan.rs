@@ -8,8 +8,8 @@ use crate::ir::plan::{
     self, DeclKind, Declaration, Statement, ValueKind, ValueOp,
 };
 use crate::ir::schema::{
-    Binding, Compute, DeclId, Diagnostic, Field, First, Let, LocalId, OrderKey,
-    Rows, Scalar, SelectSource, SequenceEnd, Take, Type,
+    Binding, Compute, DeclId, Diagnostic, Field, First, Let, Limit, LocalId,
+    OrderKey, Rows, Scalar, SelectSource, SequenceEnd, Take, Type, Update,
 };
 
 use super::names::{
@@ -484,18 +484,9 @@ impl<'a> Emitter<'a> {
                     Self::write_return(out, "__sf_taken", nested);
                     return true;
                 }
-                Statement::Update {
-                    rows,
-                    just_one,
-                    inputs,
-                } => self.update(
-                    out,
-                    rows,
-                    inputs,
-                    just_one.as_ref(),
-                    &stmt.span,
-                    parameters,
-                ),
+                Statement::Update(update) => {
+                    self.update(out, update, &stmt.span, parameters)
+                }
                 Statement::Delete { rows, just_one } => self.delete(
                     out,
                     rows,
@@ -791,37 +782,56 @@ impl<'a> Emitter<'a> {
     fn update(
         &self,
         out: &mut String,
-        rows: &Rows<ValueOp>,
-        inputs: &[Spanned<plan::SlotValue>],
-        just_one: Option<&Spanned<()>>,
+        update: &Update<ValueOp, plan::SlotValue>,
         span: &Option<std::ops::Range<usize>>,
         parameters: &[Spanned<Binding>],
     ) {
-        let table = rows.source.value.table.value;
+        let source = &update.rows.source.value;
+        let table = source.table.value;
         let storage = table_name(table);
+        let row_storage = format!("self.{storage}");
+        let binding = source.binding.as_ref();
         out.push_str("        {\n");
         self.select_indices(
             out,
-            &format!("self.{storage}"),
-            rows.source.value.binding.as_ref(),
-            rows.filter.as_deref(),
+            &row_storage,
+            binding,
+            update.rows.filter.as_deref(),
             parameters,
             "            ",
         );
-        Self::require_one(out, just_one);
+        self.order_indices(
+            out,
+            &row_storage,
+            binding,
+            &update.order,
+            parameters,
+            "            ",
+        );
+        if let Some(limit) = &update.limit {
+            let (count, span) = match limit {
+                Limit::Literal(value) => {
+                    (format!("{}i128", value.value), &value.span)
+                }
+                Limit::Value(value) => (
+                    format!(
+                        "i128::from({})",
+                        self.value(value, parameters, "            ")
+                    ),
+                    &value.span,
+                ),
+            };
+            writeln!(out, "            let __sf_limit = {count};\n            if __sf_limit < 0 {{\n                return Err(Error::NegativeLimit {{ span: {} }});\n            }}\n            let __sf_selected = __sf_selected.into_iter().take(usize::try_from(__sf_limit).unwrap_or(usize::MAX));", span_literal(span)).unwrap();
+        }
+        Self::require_one(out, update.just_one.as_ref());
         writeln!(
             out,
             "            let mut __sf_replacement = self.{storage}.clone();"
         )
         .unwrap();
         out.push_str("            for __sf_index in __sf_selected {\n");
-        Self::bind_index(
-            out,
-            &format!("self.{storage}"),
-            rows.source.value.binding.as_ref(),
-            "                ",
-        );
-        for input in inputs {
+        Self::bind_index(out, &row_storage, binding, "                ");
+        for input in &update.fields {
             let field = self.slot(table, input.value.slot.value);
             let value =
                 self.value(&input.value.value, parameters, "                ");
@@ -1147,14 +1157,23 @@ impl<'a> Emitter<'a> {
         if let Some(first) = &projection.first {
             let body = format!("{inner}    ");
             let winner = match first {
-                First::ByKey(order) => {
-                    let comparison =
-                        if order.value.descending { ">" } else { "<" };
-                    writeln!(out, "{inner}let mut __sf_best = None;\n{inner}for __sf_index in __sf_selected {{").unwrap();
-                    Self::bind_index(&mut out, &storage, binding, &body);
-                    let key = self.value(&order.value.value, parameters, &body);
-                    writeln!(out, "{body}let __sf_key = {key};\n{body}if __sf_best.as_ref().map_or(true, |(_, key)| &__sf_key {comparison} key) {{\n{body}    __sf_best = Some((__sf_index, __sf_key));\n{body}}}\n{inner}}}").unwrap();
-                    "__sf_best.map(|(index, _)| index)"
+                First::ByKeys(keys) => {
+                    if let [order] = keys.as_slice() {
+                        let comparison =
+                            if order.value.descending { ">" } else { "<" };
+                        writeln!(out, "{inner}let mut __sf_best = None;\n{inner}for __sf_index in __sf_selected {{").unwrap();
+                        Self::bind_index(&mut out, &storage, binding, &body);
+                        let key =
+                            self.value(&order.value.value, parameters, &body);
+                        writeln!(out, "{body}let __sf_key = {key};\n{body}if __sf_best.as_ref().map_or(true, |(_, key)| &__sf_key {comparison} key) {{\n{body}    __sf_best = Some((__sf_index, __sf_key));\n{body}}}\n{inner}}}").unwrap();
+                        "__sf_best.map(|(index, _)| index)"
+                    } else {
+                        self.order_indices(
+                            &mut out, &storage, binding, keys, parameters,
+                            &inner,
+                        );
+                        "__sf_selected.into_iter().next()"
+                    }
                 }
                 First::InSequence(end) => match end.value {
                     SequenceEnd::Front => "__sf_selected.into_iter().next()",

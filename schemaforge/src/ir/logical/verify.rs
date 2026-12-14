@@ -159,21 +159,35 @@ impl Verifier<'_> {
                         Context::Mutable,
                     )?;
                 }
-                Statement::Update { rows, fields, .. } => {
-                    let table = &rows.source.value.table;
+                Statement::Update(update) => {
+                    let source = &update.rows.source.value;
+                    let table = &source.table;
                     let members =
                         self.catalog.table(table.value, &table.span)?;
-                    self.enter_rows(&rows.source.value, scope)?;
-                    self.filter(&rows.filter, scope)?;
+                    self.enter_rows(source, scope)?;
+                    self.filter(&update.rows.filter, scope)?;
+                    for key in &update.order {
+                        let value = &key.value.value;
+                        self.value(value, scope, Context::ReadOnly)?;
+                        self.catalog
+                            .ordering_type(&value.value.ty, &value.span)?;
+                    }
                     self.initializers(
                         members,
-                        fields,
+                        &update.fields,
                         &table.span,
                         scope,
                         Context::ReadOnly,
                         false,
                     )?;
-                    scope.leave_row(rows.source.value.binding.as_ref());
+                    scope.leave_row(source.binding.as_ref());
+                    if let Some(limit) = &update.limit {
+                        limit.verify(|value| {
+                            self.value(value, scope, Context::ReadOnly)?;
+                            self.catalog
+                                .limit_type(&value.value.ty, &value.span)
+                        })?;
+                    }
                 }
                 Statement::Delete { rows, .. } => {
                     self.enter_rows(&rows.source.value, scope)?;
@@ -545,9 +559,7 @@ impl Verifier<'_> {
                         Stream::Sequence(_)
                     ))?;
                 }
-                for key in
-                    first.as_ref().and_then(First::key).into_iter().chain(order)
-                {
+                for key in first.iter().flat_map(First::keys).chain(order) {
                     self.value(&key.value.value, scope, Context::ReadOnly)?;
                     self.catalog.ordering_type(
                         &key.value.value.value.ty,

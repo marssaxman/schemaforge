@@ -49,6 +49,21 @@ fn libtorrent_counts_piece_memberships_and_rolls_back_failed_bulk_insert() {
 }
 
 #[test]
+fn ninja_admits_and_reserves_jobs_in_priority_order() {
+    build_and_run_host("ninja", "job_pools", "schemaforge");
+}
+
+#[test]
+fn ripgrep_resolves_rule_precedence_eligibility_and_provenance() {
+    build_and_run_host("ripgrep", "ignore_rules", "schemaforge");
+}
+
+#[test]
+fn ordered_edits_observe_limits_and_pipeline_stage_failures() {
+    build_and_run_host("ordered_edits", "ordered_edits", "schemaforge");
+}
+
+#[test]
 fn sequence_selectors_preserve_order_and_pipeline_evaluation() {
     build_and_run_host(
         "sequence_selection",

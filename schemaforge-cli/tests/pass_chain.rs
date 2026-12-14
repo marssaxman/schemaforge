@@ -86,6 +86,21 @@ fn libtorrent_round_trips_through_the_public_passes() {
 }
 
 #[test]
+fn ninja_round_trips_through_the_public_passes() {
+    round_trip(&fixture("ninja").join("job_pools.schemaforge"));
+}
+
+#[test]
+fn ripgrep_round_trips_through_the_public_passes() {
+    round_trip(&fixture("ripgrep").join("ignore_rules.schemaforge"));
+}
+
+#[test]
+fn ordered_edits_round_trip_through_the_public_passes() {
+    round_trip(&fixture("ordered_edits").join("ordered_edits.schemaforge"));
+}
+
+#[test]
 fn sequence_selection_round_trips_through_the_public_passes() {
     round_trip(
         &fixture("sequence_selection").join("sequence_selection.schemaforge"),

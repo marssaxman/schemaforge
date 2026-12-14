@@ -11,6 +11,7 @@ use crate::ir::schema::kdl::write::{
 };
 use crate::ir::schema::kdl::write::{
     write_bulk_source, write_expression_body, write_first, write_order_key,
+    write_update,
 };
 
 use super::super::types::*;
@@ -83,16 +84,7 @@ fn statement(stmt: &Spanned<Statement>) -> KdlNode {
         Statement::If(branch) => write_if(branch, value, statement),
         Statement::Assert(condition) => node("assert", [value(condition)]),
         Statement::Call(call) => write_call(call, value),
-        Statement::Update {
-            rows,
-            just_one,
-            fields,
-        } => node(
-            "update",
-            write_rows(rows, value)
-                .chain(just_one.iter().map(write_just_one))
-                .chain(fields.iter().map(field_value)),
-        ),
+        Statement::Update(update) => write_update(update, value, field_value),
         Statement::Delete { rows, just_one } => node(
             "delete",
             write_rows(rows, value).chain(just_one.iter().map(write_just_one)),

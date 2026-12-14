@@ -125,16 +125,9 @@ fn statement(value: &Spanned<Statement>) -> KdlNode {
         Statement::If(branch) => write_if(branch, expression, statement),
         Statement::Assert(condition) => node("assert", [expression(condition)]),
         Statement::Call(call) => write_call(call, expression),
-        Statement::Update {
-            rows,
-            just_one,
-            fields,
-        } => node(
-            "update",
-            write_rows(rows, expression)
-                .chain(just_one.iter().map(write_just_one))
-                .chain(fields.iter().map(assignment)),
-        ),
+        Statement::Update(update) => {
+            write_update(update, expression, assignment)
+        }
         Statement::Delete { rows, just_one } => node(
             "delete",
             write_rows(rows, expression)
@@ -354,10 +347,17 @@ pub(in crate::ir) fn write_selector(selector: &Spanned<()>) -> KdlNode {
 
 pub(in crate::ir) fn write_first<V>(
     first: &First<V>,
-    write: impl FnOnce(&V) -> KdlNode,
+    write: impl Fn(&V) -> KdlNode,
 ) -> KdlNode {
     match first {
-        First::ByKey(key) => write_order_key(key, "first", write),
+        First::ByKeys(keys) => match keys.as_slice() {
+            [key] => write_order_key(key, "first", write),
+            _ => with_children(
+                atom("first", "keys"),
+                keys.iter()
+                    .map(|key| write_order_key(key, "order-key", &write)),
+            ),
+        },
         First::InSequence(end) => {
             let direction = match end.value {
                 SequenceEnd::Front => "front",
@@ -366,6 +366,32 @@ pub(in crate::ir) fn write_first<V>(
             with_span(atom("first", direction), end.span.as_ref())
         }
     }
+}
+
+pub(in crate::ir) fn write_update<V, W>(
+    update: &Update<V, W>,
+    write: impl Fn(&V) -> KdlNode,
+    write_field: impl FnMut(&Spanned<W>) -> KdlNode,
+) -> KdlNode {
+    node(
+        "update",
+        write_rows(&update.rows, &write)
+            .chain(update.just_one.iter().map(write_just_one))
+            .chain(
+                update
+                    .order
+                    .iter()
+                    .map(|key| write_order_key(key, "order-key", &write)),
+            )
+            .chain(update.limit.iter().map(|limit| match limit {
+                Limit::Literal(value) => with_span(
+                    atom("limit", value.value.to_string()),
+                    value.span.as_ref(),
+                ),
+                Limit::Value(value) => node("limit", [write(value)]),
+            }))
+            .chain(update.fields.iter().map(write_field)),
+    )
 }
 
 pub(in crate::ir) fn write_order_key<V>(

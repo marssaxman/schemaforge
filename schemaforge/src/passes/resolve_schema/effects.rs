@@ -43,15 +43,17 @@ fn block(body: &Block<Statement>) -> Result<(), Diagnostic> {
             Statement::Let(local) => {
                 expression(&local.value, Context::Mutable)?
             }
-            Statement::Update {
-                rows,
-                fields: assignments,
-                ..
-            } => {
-                if let Some(filter) = &rows.filter {
+            Statement::Update(update) => {
+                if let Some(filter) = &update.rows.filter {
                     expression(filter, Context::ReadOnly)?;
                 }
-                fields(assignments, Context::ReadOnly)?;
+                for key in &update.order {
+                    expression(&key.value.value, Context::ReadOnly)?;
+                }
+                if let Some(Limit::Value(value)) = &update.limit {
+                    expression(value, Context::ReadOnly)?;
+                }
+                fields(&update.fields, Context::ReadOnly)?;
             }
             Statement::Delete { rows, .. } => {
                 if let Some(filter) = &rows.filter {
@@ -129,9 +131,7 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
             if let Some(filter) = filter {
                 expression(filter, Context::ReadOnly)?;
             }
-            for key in
-                first.as_ref().and_then(First::key).into_iter().chain(order)
-            {
+            for key in first.iter().flat_map(First::keys).chain(order) {
                 expression(&key.value.value, Context::ReadOnly)?;
             }
             expression(projection, Context::ReadOnly)

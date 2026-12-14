@@ -360,6 +360,15 @@ impl<'a> Catalog<'a> {
         }
     }
 
+    pub fn limit_type(&self, ty: &Type, span: &Span) -> Result<(), Diagnostic> {
+        if matches!(ty, Type::Scalar(scalar) if scalar.integer_range().is_some())
+        {
+            Ok(())
+        } else {
+            Err(Diagnostic::new("limit requires an integer", span))
+        }
+    }
+
     pub fn ordering_type(
         &self,
         ty: &Type,
