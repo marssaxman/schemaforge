@@ -9,7 +9,8 @@ use crate::ir::schema::kdl::read::{
     table,
 };
 use crate::ir::schema::kdl::read::{
-    read_bulk, read_expression_body, read_first, read_order, read_update,
+    read_bulk, read_expression_body, read_first, read_order, read_selection,
+    read_update,
 };
 use crate::ir::schema::{DeclId, FieldId, Literal, LocalId, Take};
 use crate::Error;
@@ -176,8 +177,10 @@ fn value(raw: &KdlNode) -> Result<ValueOp, Error> {
             source: node.child(scan_source)?,
             projection: Box::new(node.child(projection)?),
         },
-        "exists-rows" => ValueKind::ExistsRows(read_rows(&mut node, value)?),
-        "count" => ValueKind::Count(read_rows(&mut node, value)?),
+        "exists-rows" => {
+            ValueKind::ExistsRows(read_selection(&mut node, value)?)
+        }
+        "count" => ValueKind::Count(read_selection(&mut node, value)?),
         _ => ValueKind::Compute(read_compute(&mut node, value)?),
     };
     node.finish(Value { ty, kind })

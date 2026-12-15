@@ -11,7 +11,7 @@ use crate::ir::schema::kdl::write::{
 };
 use crate::ir::schema::kdl::write::{
     write_bulk_source, write_expression_body, write_first, write_order_key,
-    write_update,
+    write_selection, write_update,
 };
 use crate::ir::schema::Take;
 
@@ -175,12 +175,12 @@ fn value(op: &ValueOp) -> KdlNode {
             children.extend(operands);
             KdlNode::new(tag)
         }
-        ValueKind::ExistsRows(rows) => {
-            children.extend(write_rows(rows, value));
+        ValueKind::ExistsRows(selection) => {
+            children.extend(write_selection(selection, value));
             KdlNode::new("exists-rows")
         }
-        ValueKind::Count(rows) => {
-            children.extend(write_rows(rows, value));
+        ValueKind::Count(selection) => {
+            children.extend(write_selection(selection, value));
             KdlNode::new("count")
         }
         ValueKind::Literal(literal) => write_literal(literal),

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use schemaforge::frontend::parse_ast_for_path;
-use schemaforge::ir::{logical, schema};
+use schemaforge::ir::{logical, plan, schema};
 use schemaforge::passes::{lower_logical, resolve_schema};
 use schemaforge::registry::find_pass;
 use schemaforge::Error;
@@ -49,6 +49,51 @@ fn lowers_predicates_and_count_from_schema_kdl() {
             "../testdata/passes/lower-logical/predicates-and-count.logical.kdl"
         ),
     );
+}
+
+#[test]
+fn sequence_terminals_keep_their_source_and_filter_through_kdl() {
+    let lower = find_pass("lower-logical").unwrap();
+    let planner = find_pass("plan-scan").unwrap();
+    for (terminal, result) in [("count", "u64"), ("exists-rows", "bool")] {
+        let input = format!(
+            r#"schema {{
+    name "sequence_terminal"
+    query 9 {{
+        name "matching"
+        parameters {{
+            binding 4 {{ name "flags"; seq {{ scalar "bool"; }}; }}
+        }}
+        result {{ scalar "{result}"; }}
+        {terminal} span="20..45" {{
+            type {{ scalar "{result}"; }}
+            from span="20..33" {{
+                sequence-source {{
+                    local 4 span="28..33" {{ type {{ seq {{ scalar "bool"; }}; }}; }}
+                }}
+                binding 7 span="25..26" {{ name "f"; scalar "bool"; }}
+            }}
+            where {{ local 7 span="40..41" {{ type {{ scalar "bool"; }}; }}; }}
+        }}
+    }}
+}}
+"#
+        );
+        let schema = schema::parse_kdl(&input).unwrap();
+        let canonical = schema::print_kdl(&schema);
+        assert_eq!(schema::parse_kdl(&canonical).unwrap(), schema);
+
+        let lowered = (lower.run)(&canonical).unwrap();
+        let expected =
+            logical::parse_kdl(&input.replacen("schema {", "logical {", 1))
+                .unwrap();
+        assert_eq!(lowered, logical::print_kdl(&expected));
+
+        let planned = (planner.run)(&lowered).unwrap();
+        let expected =
+            plan::parse_kdl(&input.replacen("schema {", "plan {", 1)).unwrap();
+        assert_eq!(planned, plan::print_kdl(&expected));
+    }
 }
 
 #[test]

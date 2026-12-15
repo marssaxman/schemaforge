@@ -3,8 +3,8 @@ use std::ops::Range;
 use crate::ir::ast::{Name, Spanned};
 use crate::ir::schema::{
     Binding, Branch, BulkInsert, Call, Compute, DeclId, ExpressionBody, Field,
-    FieldId, First, Let, Literal, LocalId, OrderKey, Rows, Take, Type, Unique,
-    Update,
+    FieldId, First, Let, Literal, LocalId, OrderKey, Rows, Selection, Take,
+    Type, Unique, Update,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,8 +102,8 @@ pub enum ValueKind {
     Body(ExpressionBody<ValueOp>),
     Literal(Literal),
     Compute(Compute<ValueOp>),
-    Count(Rows<ValueOp>),
-    ExistsRows(Rows<ValueOp>),
+    Count(Selection<ValueOp>),
+    ExistsRows(Selection<ValueOp>),
     LoadSlot {
         base: Box<ValueOp>,
         slot: Spanned<Slot>,

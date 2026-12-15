@@ -202,22 +202,7 @@ fn expression(value: &Expr) -> KdlNode {
             projection,
             terminal_span,
         } => {
-            children.push(match &source.value {
-                SelectSource::Table(table) => {
-                    write_scan(table, source.span.as_ref())
-                }
-                SelectSource::Sequence {
-                    value,
-                    binding: alias,
-                } => with_span(
-                    node(
-                        "from",
-                        once(node("sequence-source", [expression(value)]))
-                            .chain(alias.iter().map(binding)),
-                    ),
-                    source.span.as_ref(),
-                ),
-            });
+            children.push(write_select_source(source, expression));
             children.extend(write_filter(filter, expression));
             children.extend(maybe_one.iter().map(write_selector));
             children
@@ -237,12 +222,12 @@ fn expression(value: &Expr) -> KdlNode {
             children.extend(write_take(take, expression));
             KdlNode::new("take")
         }
-        ExprKind::ExistsRows(rows) => {
-            children.extend(write_rows(rows, expression));
+        ExprKind::ExistsRows(selection) => {
+            children.extend(write_selection(selection, expression));
             KdlNode::new("exists-rows")
         }
-        ExprKind::Count(rows) => {
-            children.extend(write_rows(rows, expression));
+        ExprKind::Count(selection) => {
+            children.extend(write_selection(selection, expression));
             KdlNode::new("count")
         }
         ExprKind::Compute(compute) => {
@@ -270,6 +255,27 @@ fn write_scan(scan: &Scan, span: Option<&std::ops::Range<usize>>) -> KdlNode {
         ),
         span,
     )
+}
+
+fn write_select_source<V>(
+    source: &Spanned<SelectSource<V>>,
+    write: impl FnOnce(&V) -> KdlNode,
+) -> KdlNode {
+    let span = source.span.as_ref();
+    match &source.value {
+        SelectSource::Table(scan) => write_scan(scan, span),
+        SelectSource::Sequence {
+            value,
+            binding: alias,
+        } => with_span(
+            node(
+                "from",
+                once(node("sequence-source", [write(value)]))
+                    .chain(alias.iter().map(binding)),
+            ),
+            span,
+        ),
+    }
 }
 
 pub(in crate::ir) fn write_table(
@@ -335,6 +341,14 @@ pub(in crate::ir) fn write_rows<'a, V>(
     write: impl Fn(&V) -> KdlNode + 'a,
 ) -> impl Iterator<Item = KdlNode> + 'a {
     once(scan(&rows.source)).chain(write_filter(&rows.filter, write))
+}
+
+pub(in crate::ir) fn write_selection<'a, V>(
+    selection: &'a Selection<V>,
+    write: impl Fn(&V) -> KdlNode + 'a,
+) -> impl Iterator<Item = KdlNode> + 'a {
+    once(write_select_source(&selection.source, &write))
+        .chain(write_filter(&selection.filter, write))
 }
 
 pub(in crate::ir) fn write_just_one(selector: &Spanned<()>) -> KdlNode {

@@ -672,39 +672,49 @@ impl Binder<'_, '_> {
     ) -> Result<ExprKind<()>, Diagnostic> {
         let from = &pipeline.from.value;
         let outer = scope.locals.len();
-        if let ast::TerminalKind::Select { mode, value } =
-            &pipeline.terminal.value
-        {
-            let kind = self.projection(
+        let kind = match &pipeline.terminal.value {
+            ast::TerminalKind::Select { mode, value } => self.projection(
                 &pipeline.from,
                 &pipeline.terminal.span,
                 mode.as_ref(),
                 value,
                 scope,
-            )?;
-            scope.locals.truncate(outer);
-            return Ok(kind);
-        }
-        let ast::ExprKind::Name(table) = &from.source.value else {
-            return Err(unsupported(
-                "a non-table source for this terminal",
-                &from.source.span,
-            ));
-        };
-        let takes_rows =
-            matches!(pipeline.terminal.value, ast::TerminalKind::Take { .. });
-        let rows = self.rows(
-            &pipeline.from,
-            table,
-            from.binding.as_ref(),
-            &from.selection,
-            scope,
-            takes_rows,
-        )?;
-        let kind = match &pipeline.terminal.value {
-            ast::TerminalKind::Count => ExprKind::Count(rows),
-            ast::TerminalKind::Exists => ExprKind::ExistsRows(rows),
+            )?,
+            ast::TerminalKind::Count | ast::TerminalKind::Exists => {
+                if from.selection.order_by.is_some()
+                    || from.selection.limit.is_some()
+                {
+                    return Err(unsupported(
+                        "order by and limit",
+                        &pipeline.from.span,
+                    ));
+                }
+                let source = self.select_source(from, scope)?;
+                let selection = Selection {
+                    source: Box::new(with_span(&pipeline.from, source)),
+                    filter: self.filter(&from.selection, scope)?,
+                };
+                if matches!(pipeline.terminal.value, ast::TerminalKind::Count) {
+                    ExprKind::Count(selection)
+                } else {
+                    ExprKind::ExistsRows(selection)
+                }
+            }
             ast::TerminalKind::Take { cardinality, name } => {
+                let ast::ExprKind::Name(table) = &from.source.value else {
+                    return Err(unsupported(
+                        "a non-table source for this terminal",
+                        &from.source.span,
+                    ));
+                };
+                let rows = self.rows(
+                    &pipeline.from,
+                    table,
+                    from.binding.as_ref(),
+                    &from.selection,
+                    scope,
+                    true,
+                )?;
                 let maybe_one = edit_selector(
                     cardinality.as_ref(),
                     ast::Cardinality::MaybeOne,

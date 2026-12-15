@@ -101,18 +101,12 @@ fn statement(input: &Spanned<schema::Statement>) -> Spanned<ir::Statement> {
         }
         schema::Statement::BulkInsert(bulk) => {
             ir::Statement::BulkInsert(schema::BulkInsert {
-                source: match &bulk.source {
-                    schema::SelectSource::Table(scan) => {
-                        schema::SelectSource::Table(scan.clone())
-                    }
-                    schema::SelectSource::Sequence {
-                        value: input,
-                        binding,
-                    } => schema::SelectSource::Sequence {
-                        value: Box::new(value(input)),
-                        binding: binding.clone(),
-                    },
-                },
+                source: bulk
+                    .source
+                    .try_map(|input| {
+                        Ok::<_, std::convert::Infallible>(value(input))
+                    })
+                    .unwrap(),
                 filter: bulk
                     .filter
                     .as_ref()
@@ -160,10 +154,12 @@ fn value(input: &schema::Expr) -> ir::ValueOp {
             maybe_one: take.maybe_one.clone(),
             order: take.order.iter().map(lower_order_key).collect(),
         }),
-        schema::ExprKind::ExistsRows(rows) => {
-            ir::ValueKind::ExistsRows(lower_rows(rows))
+        schema::ExprKind::ExistsRows(selection) => {
+            ir::ValueKind::ExistsRows(lower_selection(selection))
         }
-        schema::ExprKind::Count(rows) => ir::ValueKind::Count(lower_rows(rows)),
+        schema::ExprKind::Count(selection) => {
+            ir::ValueKind::Count(lower_selection(selection))
+        }
         schema::ExprKind::Compute(compute) => ir::ValueKind::Compute(
             compute
                 .try_map(|arg| Ok::<_, std::convert::Infallible>(value(arg)))
@@ -250,6 +246,23 @@ fn lower_rows(rows: &schema::Rows<schema::Expr>) -> schema::Rows<ir::ValueOp> {
     schema::Rows {
         source: rows.source.clone(),
         filter: rows.filter.as_ref().map(|filter| Box::new(value(filter))),
+    }
+}
+
+fn lower_selection(
+    selection: &schema::Selection<schema::Expr>,
+) -> schema::Selection<ir::ValueOp> {
+    let source = &selection.source;
+    let lowered = source
+        .value
+        .try_map(|input| Ok::<_, std::convert::Infallible>(value(input)))
+        .unwrap();
+    schema::Selection {
+        source: Box::new(with_span(source, lowered)),
+        filter: selection
+            .filter
+            .as_ref()
+            .map(|filter| Box::new(value(filter))),
     }
 }
 

@@ -24,6 +24,34 @@ fn file_registry_runs_through_the_public_build() {
 }
 
 #[test]
+fn count_and_exists_run_through_the_public_build() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/conformance/count_and_exists");
+    generated_store_support::build_and_run_host(
+        &fixture,
+        "count_and_exists",
+        "schemaforge",
+    );
+}
+
+#[test]
+fn sequence_terminal_sources_are_read_only() {
+    let take = "from entry in Entry take entry";
+    let source = format!(
+        "dialect 1; schema read_only; table Entry {{ score: u64 }}\n\
+         proc remove_and_count() -> u64 {{ return from ({take}) count; }}"
+    );
+    assert_eq!(
+        validation_error(&source),
+        Diagnostic {
+            message: "take requires a mutable context".into(),
+            span: Some(span_after(&source, "from (", take)),
+            related: None,
+        }
+    );
+}
+
+#[test]
 fn file_registry_rejects_a_missing_payload_initializer() {
     let source = REGISTRY_SOURCE.replacen(", state = state", "", 1);
     assert_eq!(
@@ -52,10 +80,9 @@ fn file_registry_rejects_payload_equality() {
 }
 
 fn validation_error(source: &str) -> Diagnostic {
-    let ast =
-        parse_ast_for_path(Path::new("file_registry.schemaforge"), source)
-            .expect("parse file registry");
-    resolve_schema::run(&ast).expect_err("reject file registry at validation")
+    let ast = parse_ast_for_path(Path::new("conformance.schemaforge"), source)
+        .expect("parse conformance source");
+    resolve_schema::run(&ast).expect_err("reject schema at validation")
 }
 
 fn span_after(source: &str, prefix: &str, token: &str) -> Range<usize> {

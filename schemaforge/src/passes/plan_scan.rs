@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::ir::ast::Spanned;
 use crate::ir::schema::{
     Block, Branch, BulkInsert, Call, DeclId, Diagnostic, ExpressionBody,
-    FieldId, Let, OrderKey, Rows, SelectSource, Take, Type, Update,
+    FieldId, Let, OrderKey, Rows, Selection, Take, Type, Update,
 };
 use crate::ir::{logical, plan};
 
@@ -201,17 +201,7 @@ impl Planner {
             }
             logical::Statement::BulkInsert(bulk) => {
                 plan::Statement::BulkInsert(BulkInsert {
-                    source: match &bulk.source {
-                        SelectSource::Table(scan) => {
-                            SelectSource::Table(scan.clone())
-                        }
-                        SelectSource::Sequence { value, binding } => {
-                            SelectSource::Sequence {
-                                value: Box::new(self.value(value)?),
-                                binding: binding.clone(),
-                            }
-                        }
-                    },
+                    source: bulk.source.try_map(|value| self.value(value))?,
                     filter: self.filter(&bulk.filter)?,
                     insert: self.append(&bulk.insert)?,
                 })
@@ -293,8 +283,8 @@ impl Planner {
             logical::ValueKind::Collect(stream) => self.scan(stream, None)?,
             logical::ValueKind::MaybeOne { input, selector } => self.scan(input, Some(selector.clone()))?,
             logical::ValueKind::First(stream) => self.scan(stream, None)?,
-            logical::ValueKind::ExistsRows(rows) => plan::ValueKind::ExistsRows(self.rows(rows)?),
-            logical::ValueKind::Count(rows) => plan::ValueKind::Count(self.rows(rows)?),
+            logical::ValueKind::ExistsRows(selection) => plan::ValueKind::ExistsRows(self.selection(selection)?),
+            logical::ValueKind::Count(selection) => plan::ValueKind::Count(self.selection(selection)?),
             logical::ValueKind::Compute(compute) => plan::ValueKind::Compute(compute.try_map(|value| self.value(value))?),
             logical::ValueKind::Take(_) => return Err(Diagnostic::new(
                 "the vector scan planner requires take as a let initializer or return value", &input.span,
@@ -389,6 +379,18 @@ impl Planner {
         Ok(Rows {
             source: rows.source.clone(),
             filter: self.filter(&rows.filter)?,
+        })
+    }
+
+    fn selection(
+        &self,
+        selection: &Selection<logical::ValueOp>,
+    ) -> Result<Selection<plan::ValueOp>, Diagnostic> {
+        let source = &selection.source;
+        let planned = source.value.try_map(|value| self.value(value))?;
+        Ok(Selection {
+            source: Box::new(at(source, planned)),
+            filter: self.filter(&selection.filter)?,
         })
     }
 

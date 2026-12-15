@@ -575,18 +575,22 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                     }),
                 )
             }
-            ExprKind::Count(rows) | ExprKind::ExistsRows(rows) => {
-                self.enter_row(&rows.source.value, locals)?;
-                let filter = self.filter(&rows.filter, locals)?;
-                self.leave_row(&rows.source, locals);
-                let rows = Rows {
-                    source: rows.source.clone(),
+            ExprKind::Count(selection) | ExprKind::ExistsRows(selection) => {
+                let source =
+                    self.enter_source(&selection.source.value, locals)?;
+                let filter = self.filter(&selection.filter, locals)?;
+                locals.leave(source.binding());
+                let selection = Selection {
+                    source: Box::new(copy_span(&selection.source, source)),
                     filter,
                 };
                 if matches!(expr.value.kind, ExprKind::ExistsRows(_)) {
-                    (Type::Scalar(Scalar::Bool), ExprKind::ExistsRows(rows))
+                    (
+                        Type::Scalar(Scalar::Bool),
+                        ExprKind::ExistsRows(selection),
+                    )
                 } else {
-                    (Type::Scalar(Scalar::U64), ExprKind::Count(rows))
+                    (Type::Scalar(Scalar::U64), ExprKind::Count(selection))
                 }
             }
             ExprKind::Insert(insert) => {
@@ -1096,10 +1100,10 @@ pub(crate) fn compute_type<'b, V: 'b>(
         Compute::Exists(value) => {
             if !matches!(
                 type_and_span(value).0,
-                Type::Optional(_) | Type::Seq(_)
+                Type::Optional(_) | Type::Seq(_) | Type::Ref(_)
             ) {
                 return Err(Diagnostic::new(
-                    "exists expects an optional or sequence value",
+                    "exists expects an optional, sequence, or reference value",
                     span,
                 ));
             }

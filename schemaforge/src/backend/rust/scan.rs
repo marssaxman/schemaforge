@@ -503,13 +503,11 @@ impl<'a> Emitter<'a> {
                         SelectSource::Table(scan) => {
                             format!("self.{}", table_name(scan.table.value))
                         }
-                        SelectSource::Sequence { value, .. } => {
-                            let source =
-                                self.value(value, parameters, "        ");
-                            writeln!(out, "        let __sf_input = {source};")
-                                .unwrap();
-                            "__sf_input".into()
-                        }
+                        SelectSource::Sequence { value, .. } => self
+                            .sequence_storage(
+                                out, value, parameters, "        ",
+                            )
+                            .into(),
                     };
                     let binding = bulk.source.binding();
                     self.select_indices(
@@ -606,21 +604,35 @@ impl<'a> Emitter<'a> {
         span: &Option<std::ops::Range<usize>>,
         indent: &str,
     ) -> String {
-        self.layout(table).slots.iter().filter(|field| !field.value.identity).map(|field| {
-            let field = &field.value;
-            self.reference_checks(
-                &field.ty.value,
-                &format!("__sf_row.{}", ident(&field.name.value)),
-                indent,
-                &self.stored_reference_error(table, field, span),
-                &|target, value| {
-                    let storage = table_name(target);
-                    let identity = self.identity_field(target).expect("verified reference target");
-                    let identity = ident(&identity.name.value);
-                    Some(format!("!self.{storage}.iter().any(|row| row.{identity}.eq(&({value})))"))
-                },
-            )
-        }).collect()
+        self.layout(table)
+            .slots
+            .iter()
+            .filter(|field| !field.value.identity)
+            .map(|field| {
+                let field = &field.value;
+                self.reference_checks(
+                    &field.ty.value,
+                    &format!("__sf_row.{}", ident(&field.name.value)),
+                    indent,
+                    &self.stored_reference_error(table, field, span),
+                    &|target, value| {
+                        Some(format!(
+                            "!{}",
+                            self.reference_exists(target, value)
+                        ))
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn reference_exists(&self, table: DeclId, reference: &str) -> String {
+        let storage = table_name(table);
+        let identity = self
+            .identity_field(table)
+            .expect("verified reference target");
+        let identity = ident(&identity.name.value);
+        format!("self.{storage}.iter().any(|row| row.{identity}.eq(&({reference})))")
     }
 
     fn stored_reference_error(
@@ -1056,6 +1068,18 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn sequence_storage(
+        &self,
+        out: &mut String,
+        source: &ValueOp,
+        parameters: &[Spanned<Binding>],
+        indent: &str,
+    ) -> &'static str {
+        let value = self.value(source, parameters, indent);
+        writeln!(out, "{indent}let __sf_input = {value};").unwrap();
+        "__sf_input"
+    }
+
     fn bind_index(
         out: &mut String,
         storage: &str,
@@ -1132,11 +1156,9 @@ impl<'a> Emitter<'a> {
             plan::ScanSource::Table(table) => {
                 format!("self.{}", table_name(table.value))
             }
-            plan::ScanSource::Sequence(value) => {
-                let value = self.value(value, parameters, &inner);
-                writeln!(out, "{inner}let __sf_input = {value};").unwrap();
-                "__sf_input".into()
-            }
+            plan::ScanSource::Sequence(value) => self
+                .sequence_storage(&mut out, value, parameters, &inner)
+                .into(),
         };
         self.select_indices(
             &mut out,
@@ -1346,7 +1368,12 @@ impl<'a> Emitter<'a> {
                     ),
                     Compute::Exists(value) => match value.value.ty {
                         Type::Seq(_) => format!("!({}).is_empty()", render(value)),
-                        _ => format!("({}).is_some()", render(value)),
+                        Type::Optional(_) => format!("({}).is_some()", render(value)),
+                        Type::Ref(table) => {
+                            let exists = self.reference_exists(table, "__sf_reference");
+                            format!("{{ let __sf_reference = {}; {exists} }}", render(value))
+                        }
+                        _ => unreachable!("verified exists operand"),
                     },
                     Compute::CountSequence(value) => format!(
                         "u64::try_from(({}).len()).map_err(|_| Error::CountOverflow {{ span: {} }})?",
@@ -1371,15 +1398,23 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            ValueKind::Count(rows) | ValueKind::ExistsRows(rows) => {
+            ValueKind::Count(selection) | ValueKind::ExistsRows(selection) => {
                 let mut out = String::from("{\n");
                 let inner = format!("{indent}    ");
-                let source = &rows.source.value;
+                let source = &selection.source.value;
+                let storage = match source {
+                    SelectSource::Table(scan) => {
+                        format!("self.{}", table_name(scan.table.value))
+                    }
+                    SelectSource::Sequence { value, .. } => self
+                        .sequence_storage(&mut out, value, parameters, &inner)
+                        .into(),
+                };
                 self.select_indices(
                     &mut out,
-                    &format!("self.{}", table_name(source.table.value)),
-                    source.binding.as_ref(),
-                    rows.filter.as_deref(),
+                    &storage,
+                    source.binding(),
+                    selection.filter.as_deref(),
                     parameters,
                     &inner,
                 );

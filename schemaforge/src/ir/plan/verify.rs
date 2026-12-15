@@ -243,22 +243,7 @@ impl Verifier<'_> {
                 }
                 Statement::Append(append) => self.append(append, scope)?,
                 Statement::BulkInsert(bulk) => {
-                    match &bulk.source {
-                        SelectSource::Table(scan) => {
-                            self.enter_rows(scan, scope)?
-                        }
-                        SelectSource::Sequence { value, binding } => {
-                            self.value(value, scope)?;
-                            self.catalog.sequence_binding(
-                                &value.value.ty,
-                                &value.span,
-                                binding.as_ref(),
-                            )?;
-                            if let Some(binding) = binding {
-                                scope.bind(binding)?;
-                            }
-                        }
-                    }
+                    self.enter_source(&bulk.source, scope)?;
                     self.filter(&bulk.filter, scope)?;
                     self.append(&bulk.insert, scope)?;
                     scope.leave_row(bulk.source.binding());
@@ -430,6 +415,28 @@ impl Verifier<'_> {
         Ok(())
     }
 
+    fn enter_source(
+        &self,
+        source: &SelectSource<ValueOp>,
+        scope: &mut Scope,
+    ) -> Result<(), Diagnostic> {
+        match source {
+            SelectSource::Table(scan) => self.enter_rows(scan, scope),
+            SelectSource::Sequence { value, binding } => {
+                self.value(value, scope)?;
+                self.catalog.sequence_binding(
+                    &value.value.ty,
+                    &value.span,
+                    binding.as_ref(),
+                )?;
+                if let Some(binding) = binding {
+                    scope.bind(binding)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn filter(
         &self,
         input: &Option<Box<ValueOp>>,
@@ -500,10 +507,10 @@ impl Verifier<'_> {
                 )?;
                 self.catalog.expect_type(&expected, ty, &op.span)
             }
-            ValueKind::Count(rows) | ValueKind::ExistsRows(rows) => {
-                self.enter_rows(&rows.source.value, scope)?;
-                self.filter(&rows.filter, scope)?;
-                scope.leave_row(rows.source.value.binding.as_ref());
+            ValueKind::Count(selection) | ValueKind::ExistsRows(selection) => {
+                self.enter_source(&selection.source.value, scope)?;
+                self.filter(&selection.filter, scope)?;
+                scope.leave_row(selection.source.value.binding());
                 self.catalog.expect_type(
                     &Type::Scalar(
                         if matches!(&op.value.kind, ValueKind::ExistsRows(_)) {

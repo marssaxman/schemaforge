@@ -165,6 +165,12 @@ pub struct Rows<V> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection<V, T = Type> {
+    pub source: Box<Spanned<SelectSource<V, T>>>,
+    pub filter: Option<Box<V>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrderKey<V> {
     pub value: Box<V>,
     pub descending: bool,
@@ -320,6 +326,19 @@ impl<V> SelectSource<V> {
             Self::Table(scan) => scan.binding.as_ref(),
             Self::Sequence { binding, .. } => binding.as_ref(),
         }
+    }
+
+    pub(crate) fn try_map<U, E>(
+        &self,
+        map: impl FnOnce(&V) -> Result<U, E>,
+    ) -> Result<SelectSource<U>, E> {
+        Ok(match self {
+            Self::Table(scan) => SelectSource::Table(scan.clone()),
+            Self::Sequence { value, binding } => SelectSource::Sequence {
+                value: Box::new(map(value)?),
+                binding: binding.clone(),
+            },
+        })
     }
 }
 
@@ -488,8 +507,8 @@ pub enum ExprKind<T: ExpressionType = Type> {
         projection: Box<Expr<T>>,
         terminal_span: Option<Range<usize>>,
     },
-    Count(Rows<Expr<T>>),
-    ExistsRows(Rows<Expr<T>>),
+    Count(Selection<Expr<T>, T>),
+    ExistsRows(Selection<Expr<T>, T>),
     Take(Take<Expr<T>>),
     Insert(Insert<T>),
 }

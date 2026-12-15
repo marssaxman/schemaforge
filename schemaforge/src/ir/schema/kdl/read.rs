@@ -222,7 +222,8 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
             fields: node.children(assignment)?,
         },
         "select" => {
-            let source = Box::new(node.child(select_source)?);
+            let source =
+                Box::new(node.child(|raw| select_source(raw, expression))?);
             let filter = read_filter(&mut node, expression)?;
             let maybe_one = node.optional("maybe-one", read_selector)?;
             let first =
@@ -242,9 +243,9 @@ fn expression(raw: &KdlNode) -> Result<Expr, Error> {
         "insert" => ExprKind::Insert(insert(&mut node)?),
         "take" => ExprKind::Take(read_take(&mut node, expression)?),
         "exists-rows" => {
-            ExprKind::ExistsRows(read_rows(&mut node, expression)?)
+            ExprKind::ExistsRows(read_selection(&mut node, expression)?)
         }
-        "count" => ExprKind::Count(read_rows(&mut node, expression)?),
+        "count" => ExprKind::Count(read_selection(&mut node, expression)?),
         _ => ExprKind::Compute(read_compute(&mut node, expression)?),
     };
     node.finish(Expression { ty, kind })
@@ -262,10 +263,13 @@ fn read_scan(node: &mut Node) -> Result<Scan, Error> {
     Ok(Scan { table, binding })
 }
 
-fn select_source(raw: &KdlNode) -> Result<Spanned<SelectSource<Expr>>, Error> {
+fn select_source<V>(
+    raw: &KdlNode,
+    read: impl FnOnce(&KdlNode) -> Result<V, Error>,
+) -> Result<Spanned<SelectSource<V>>, Error> {
     let mut node = Node::named(raw, "from")?;
     if let Some(value) = node.optional("sequence-source", |raw| {
-        wrapper(raw, "sequence-source", expression)
+        wrapper(raw, "sequence-source", read)
     })? {
         let binding = node.optional("binding", binding)?;
         node.finish(SelectSource::Sequence {
@@ -499,6 +503,16 @@ pub(in crate::ir) fn read_rows<V>(
 ) -> Result<Rows<V>, Error> {
     Ok(Rows {
         source: Box::new(node.child(scan)?),
+        filter: read_filter(node, read)?,
+    })
+}
+
+pub(in crate::ir) fn read_selection<V>(
+    node: &mut Node,
+    read: impl Fn(&KdlNode) -> Result<V, Error>,
+) -> Result<Selection<V>, Error> {
+    Ok(Selection {
+        source: Box::new(node.child(|raw| select_source(raw, &read))?),
         filter: read_filter(node, read)?,
     })
 }

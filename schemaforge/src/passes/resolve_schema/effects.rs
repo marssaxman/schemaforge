@@ -111,8 +111,13 @@ fn expression(expr: &Expr, context: Context) -> Result<(), Diagnostic> {
             }
             Ok(())
         }
-        ExprKind::Count(rows) | ExprKind::ExistsRows(rows) => {
-            if let Some(filter) = &rows.filter {
+        ExprKind::Count(selection) | ExprKind::ExistsRows(selection) => {
+            if let SelectSource::Sequence { value, .. } =
+                &selection.source.value
+            {
+                expression(value, Context::ReadOnly)?;
+            }
+            if let Some(filter) = &selection.filter {
                 expression(filter, Context::ReadOnly)?;
             }
             Ok(())
