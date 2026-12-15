@@ -24,6 +24,11 @@ fn codespan_distinguishes_empty_and_missing_lines() {
 }
 
 #[test]
+fn cargo_preserves_neighbor_groups_and_declaration_reasons() {
+    build_and_run_host("cargo", "resolved_dependencies", "schemaforge");
+}
+
+#[test]
 fn vfs_coalesces_changes_and_rolls_back_replacement_and_take() {
     build_and_run_host("vfs", "virtual_files", "schemaforge");
 }

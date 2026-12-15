@@ -45,6 +45,11 @@ fn codespan_lookup_round_trips_through_the_public_passes() {
 }
 
 #[test]
+fn cargo_round_trips_through_the_public_passes() {
+    round_trip(&fixture("cargo").join("resolved_dependencies.schemaforge"));
+}
+
+#[test]
 fn vfs_round_trips_through_the_public_passes() {
     let mut physical =
         round_trip(&fixture("vfs").join("virtual_files.schemaforge"));
