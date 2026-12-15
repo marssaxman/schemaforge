@@ -1,0 +1,46 @@
+dialect 1;
+schema file_registry;
+opaque Payload;
+
+table File {
+  id: i64,
+  path: text,
+  state: Payload,
+  unique (id),
+  unique (path),
+}
+
+proc register(id: i64, path: text, state: Payload) {
+  insert File { id = id, path = path, state = state };
+}
+
+query find_id(path: text) -> optional<i64> {
+  from file in File
+  where file.path == path
+  select maybe_one file.id
+}
+
+query path_of(id: i64) -> optional<text> {
+  from file in File
+  where file.id == id
+  select maybe_one file.path
+}
+
+proc rename(id: i64, new_path: text) {
+  update just_one file in File
+    where file.id == id
+    set path = new_path;
+}
+
+query read_state(id: i64) -> optional<Payload> {
+  from file in File
+  where file.id == id
+  select maybe_one file.state
+}
+
+// Test-only lookup whose predicate can match several files.
+query find_after(id: i64) -> optional<i64> {
+  from file in File
+  where file.id > id
+  select maybe_one file.id
+}

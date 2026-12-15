@@ -29,7 +29,7 @@ python3 schemaforge/testdata/parser/check_grammar.py
 
 This checks [the named probes](grammar_probes.json), the raw-byte parser
 fixtures, and any test-owned schemas under
-`schemaforge-cli/tests/fixtures/end-to-end/<scenario>/<schema_name>.schemaforge`.
+`schemaforge-cli/tests/fixtures/{end-to-end,conformance}/<scenario>/<schema_name>.schemaforge`.
 The filename stem matches the schema declaration.
 Each named probe gives its own starting production. `block_body` starts
 with a possibly empty sequence of statements. Fixture sibling names

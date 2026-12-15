@@ -12,7 +12,7 @@ import sys
 FIXTURES = Path(__file__).resolve().parent
 ROOT = FIXTURES.parents[2]
 GRAMMAR = ROOT / "docs" / "GRAMMAR.md"
-SCENARIOS = ROOT / "schemaforge-cli" / "tests" / "fixtures" / "end-to-end"
+CLI_FIXTURES = ROOT / "schemaforge-cli" / "tests" / "fixtures"
 
 FENCE = re.compile(
     r"^```([a-zA-Z0-9_-]*)[ \t]*\r?\n(.*?)^```[ \t]*(?:\r?\n|\Z)",
@@ -324,8 +324,9 @@ def regression_cases():
         if accepted == rejected:
             raise ValueError(f"{path.relative_to(ROOT)}: expected exactly one .ast.kdl or .err.txt")
         yield repository_case(path, accepted=accepted)
-    for path in sorted(SCENARIOS.glob("*/*.schemaforge")):
-        yield repository_case(path)
+    for group in ("end-to-end", "conformance"):
+        for path in sorted((CLI_FIXTURES / group).glob("*/*.schemaforge")):
+            yield repository_case(path)
 
 
 def documentation_cases():
