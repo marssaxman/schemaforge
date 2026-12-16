@@ -493,6 +493,7 @@ pub(in crate::ir) fn compute_parts<V>(
         Compute::Add(..) => "add",
         Compute::Not(..) => "not",
         Compute::Some(..) => "some",
+        Compute::Specialize { .. } => "specialize",
         Compute::EnumMember { .. } => "enum-member",
         Compute::Greater(..) => "greater",
         Compute::GreaterEqual(..) => "greater-equal",
@@ -509,6 +510,12 @@ pub(in crate::ir) fn compute_parts<V>(
         Compute::QueryCall { .. } => "query-call",
     };
     let mut children = Vec::new();
+    if let Compute::Specialize { target, .. } = compute {
+        children.push(with_span(
+            id("target", target.value.0),
+            target.span.as_ref(),
+        ));
+    }
     if let Compute::QueryCall { query, .. } = compute {
         children
             .push(with_span(id("query", query.value.0), query.span.as_ref()));

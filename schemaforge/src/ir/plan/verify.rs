@@ -12,6 +12,12 @@ use crate::passes::resolve_schema::compute_type;
 
 /// Check physical addresses, typed values, and operation signatures.
 pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
+    verify_with_catalog(plan).map(drop)
+}
+
+pub(crate) fn verify_with_catalog(
+    plan: &PlanIr,
+) -> Result<Catalog<'_>, Diagnostic> {
     let catalog = Catalog::new(plan.declarations.iter().map(|decl| {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
@@ -47,7 +53,7 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
     for decl in &plan.declarations {
         verifier.declaration(&decl.value.kind)?;
     }
-    Ok(())
+    Ok(verifier.catalog)
 }
 
 struct Verifier<'a> {
@@ -505,6 +511,7 @@ impl Verifier<'_> {
                     &self.catalog,
                     compute,
                     |value| (&value.value.ty, &value.span),
+                    Some(ty),
                     &op.span,
                 )?;
                 self.catalog.expect_type(&expected, ty, &op.span)
@@ -540,13 +547,7 @@ impl Verifier<'_> {
                     .map_err(|err| err.with_related(&bound.ty.span))
             }
             ValueKind::Literal(literal) => {
-                if !literal.fits_type(ty) {
-                    return Err(Diagnostic::new(
-                        "literal does not fit its type",
-                        &op.span,
-                    ));
-                }
-                Ok(())
+                self.catalog.check_literal(literal, ty, &op.span)
             }
             ValueKind::LoadSlot { base, slot } => {
                 self.value(base, scope)?;

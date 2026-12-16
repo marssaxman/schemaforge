@@ -5,7 +5,9 @@ use std::ops::Range;
 
 use crate::ir::ast::{Name, Spanned};
 
-use super::{Binding, DeclId, Diagnostic, Field, FieldId, Type, Unique};
+use super::{
+    Binding, DeclId, Diagnostic, Field, FieldId, Literal, Type, Unique,
+};
 
 type Span = Option<Range<usize>>;
 
@@ -240,6 +242,45 @@ impl<'a> Catalog<'a> {
             ty = &base.value;
         }
         Ok(ty)
+    }
+
+    pub fn specialization_base(
+        &self,
+        target: &Spanned<DeclId>,
+    ) -> Result<&'a Type, Diagnostic> {
+        let entry = self.lookup(target.value, &target.span)?;
+        match entry.kind {
+            DataKind::Specialization(base) => Ok(&base.value),
+            _ => Err(Diagnostic::new(
+                "expected a named type specialization",
+                &target.span,
+            )
+            .with_related(&entry.name.span)),
+        }
+    }
+
+    pub fn optional_element<'ty>(
+        &'ty self,
+        ty: &'ty Type,
+        span: &Span,
+    ) -> Result<Option<&'ty Type>, Diagnostic> {
+        match self.underlying_type(ty, span)? {
+            Type::Optional(element) => Ok(Some(element)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn check_literal(
+        &self,
+        literal: &Literal,
+        ty: &Type,
+        span: &Span,
+    ) -> Result<(), Diagnostic> {
+        if literal.fits_type(self.underlying_type(ty, span)?) {
+            Ok(())
+        } else {
+            Err(Diagnostic::new("literal does not fit its type", span))
+        }
     }
 
     fn lookup(

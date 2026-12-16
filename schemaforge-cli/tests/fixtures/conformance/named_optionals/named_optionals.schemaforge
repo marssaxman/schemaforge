@@ -1,0 +1,67 @@
+dialect 1;
+schema named_optionals;
+
+type KeySetting = MaybeKey;
+type MaybeKey = optional<u64>;
+type Revision = optional<KeySetting>;
+type OwnerSetting = MaybeOwner;
+type MaybeOwner = optional<ref<Owner>>;
+type MaybePayload = optional<Payload>;
+opaque Payload;
+
+table Entry {
+  id: u64,
+  key: KeySetting,
+  cohort: u64,
+  revision: Revision,
+  unique (key),
+  unique (cohort, revision),
+}
+
+proc register(id: u64, key: KeySetting, cohort: u64, revision: Revision) {
+  insert Entry { id = id, key = key, cohort = cohort, revision = revision };
+}
+
+proc change_keys(id: u64, key: KeySetting, revision: Revision) {
+  update just_one row in Entry where row.id == id set key = key, revision = revision;
+}
+
+query key_at(id: u64) -> optional<KeySetting> {
+  from row in Entry where row.id == id select maybe_one row.key
+}
+
+query revision_at(id: u64) -> optional<Revision> {
+  from row in Entry where row.id == id select maybe_one row.revision
+}
+
+query construct(value: optional<u64>) -> KeySetting { KeySetting(MaybeKey(value)) }
+query absent_key() -> KeySetting { KeySetting(MaybeKey(none)) }
+query literal_key() -> KeySetting { some(7) }
+query constructed_literal() -> KeySetting { KeySetting(MaybeKey(some(7))) }
+query key_matches(key: KeySetting, expected: u64) -> bool {
+  some(expected) == key and key != none
+}
+query key_present(key: KeySetting) -> bool { exists key }
+query revision_present(value: Revision) -> bool { exists value }
+query revision_key(value: Revision) -> KeySetting { require value }
+query peer_optional_literals(value: u64) -> bool { some(none) == some(some(value)) }
+query copy_payload(value: MaybePayload) -> MaybePayload {
+  if exists value then some(require value) else value
+}
+
+table Owner { identity id, label: text }
+table Link { owner: OwnerSetting }
+
+proc add_owner(label: text) -> ref<Owner> {
+  let owner = insert Owner { label = label };
+  return owner;
+}
+proc remember_owner(owner: OwnerSetting) { insert Link { owner = owner }; }
+proc remove_owner(target: ref<Owner>) { delete just_one row in Owner where row.id == target; }
+
+query remembered_owner() -> optional<OwnerSetting> {
+  from row in Link select maybe_one row.owner
+}
+
+query owner_present(owner: OwnerSetting) -> bool { exists owner }
+query owner_label(owner: OwnerSetting) -> text { (require owner).label }

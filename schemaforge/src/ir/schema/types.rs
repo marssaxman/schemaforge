@@ -352,6 +352,10 @@ pub enum Compute<V> {
     Add(Box<V>, Box<V>),
     Not(Box<V>),
     Some(Box<V>),
+    Specialize {
+        target: Spanned<DeclId>,
+        value: Box<V>,
+    },
     EnumMember {
         enumeration: Spanned<DeclId>,
         member: Name,
@@ -391,6 +395,10 @@ impl<V> Compute<V> {
             }
             Self::Not(value) => Compute::Not(Box::new(map(value)?)),
             Self::Some(value) => Compute::Some(Box::new(map(value)?)),
+            Self::Specialize { target, value } => Compute::Specialize {
+                target: target.clone(),
+                value: Box::new(map(value)?),
+            },
             Self::EnumMember {
                 enumeration,
                 member,
@@ -455,7 +463,8 @@ impl<V> Compute<V> {
             | Self::Exists(value)
             | Self::CountSequence(value)
             | Self::Not(value)
-            | Self::Some(value) => vec![value],
+            | Self::Some(value)
+            | Self::Specialize { value, .. } => vec![value],
             Self::EnumMember { .. } => vec![],
             Self::QueryCall { arguments, .. } => arguments.iter().collect(),
         }

@@ -372,6 +372,7 @@ impl Verifier<'_> {
                     &self.catalog,
                     compute,
                     |value| (&value.value.ty, &value.span),
+                    Some(ty),
                     &value.span,
                 )?;
                 self.catalog.expect_type(&expected, ty, &value.span)
@@ -442,13 +443,7 @@ impl Verifier<'_> {
                     .map_err(|err| err.with_related(&decl.ty.span))
             }
             ValueKind::Literal(literal) => {
-                if !literal.fits_type(ty) {
-                    return Err(Diagnostic::new(
-                        "literal does not fit its type",
-                        &value.span,
-                    ));
-                }
-                Ok(())
+                self.catalog.check_literal(literal, ty, &value.span)
             }
             ValueKind::Construct { record, fields } => {
                 let members =

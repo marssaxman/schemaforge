@@ -553,6 +553,10 @@ pub(in crate::ir) fn read_compute<V>(
         ),
         "not" => Compute::Not(Box::new(node.child(read)?)),
         "some" => Compute::Some(Box::new(node.child(read)?)),
+        "specialize" => Compute::Specialize {
+            target: node.child(|raw| reference(raw, "target", DeclId))?,
+            value: Box::new(node.child(read)?),
+        },
         "enum-member" => Compute::EnumMember {
             enumeration: node.child(|raw| reference(raw, "enum", DeclId))?,
             member: node.child(name)?,

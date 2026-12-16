@@ -8,6 +8,10 @@ use schemaforge::passes::resolve_schema;
 use schemaforge::registry::find_pass;
 use schemaforge::Error;
 
+const NAMED_OPTIONALS: &str = include_str!(
+    "../../schemaforge-cli/tests/fixtures/conformance/named_optionals/named_optionals.schemaforge"
+);
+
 #[test]
 fn named_definitions_and_exact_types_survive_the_public_passes() {
     let source = r#"dialect 1;
@@ -91,9 +95,94 @@ query keep(input: Forward) -> Forward { input }
     let error = rust::emit(&plan).unwrap_err();
     assert_eq!(
         error.message,
-        "Rust generation does not yet support named type specializations"
+        "Rust generation currently supports only optional type specializations"
     );
-    assert_eq!(&source[error.span.unwrap()], "MaybeKey");
+    assert_eq!(&source[error.span.unwrap()], "u64");
+}
+
+#[test]
+fn named_optional_operations_round_trip_through_each_ir() {
+    let ast = parse(NAMED_OPTIONALS);
+    let schema = run_pass("resolve-schema", &ast::print_kdl(&ast));
+    let logical = run_pass("lower-logical", &schema);
+    let plan = run_pass("plan-scan", &logical);
+    assert_eq!(
+        schema::print_kdl(&schema::parse_kdl(&schema).unwrap()),
+        schema
+    );
+    assert_eq!(
+        logical::print_kdl(&logical::parse_kdl(&logical).unwrap()),
+        logical
+    );
+    assert_eq!(plan::print_kdl(&plan::parse_kdl(&plan).unwrap()), plan);
+}
+
+#[test]
+fn named_optional_constructors_require_the_immediate_base_type() {
+    let declarations = "dialect 1; schema named_optionals;\n\
+        type MaybeKey = optional<u64>; type Setting = MaybeKey; type Other = optional<u64>;";
+    for (operation, expected) in [
+        (
+            "query bad(input: optional<u64>) -> Setting { Setting(input) }",
+            "expected type MaybeKey, found optional<u64>",
+        ),
+        (
+            "query bad(input: Other) -> MaybeKey { input }",
+            "expected type MaybeKey, found Other",
+        ),
+        (
+            "query bad(input: u64) -> MaybeKey { MaybeKey(input) }",
+            "expected type optional<u64>, found u64",
+        ),
+        (
+            "query bad(input: i64) -> MaybeKey { some(input) }",
+            "expected type u64, found i64",
+        ),
+        (
+            "query bad(first_value: MaybeKey, second_value: Other) -> bool { first_value == second_value }",
+            "expected type MaybeKey, found Other",
+        ),
+    ] {
+        let source = format!("{declarations}\n{operation}");
+        let error = resolve_schema::run(&parse(&source)).unwrap_err();
+        assert_eq!(error.message, expected, "{operation}");
+    }
+}
+
+#[test]
+fn decoded_optional_constructors_check_the_declared_payload_type() {
+    let declarations = r#"{
+        name "named_optionals"
+        specialization 7 { name "MaybeKey"; optional { scalar "u64"; }; }
+        specialization 8 { name "Setting"; named 7; }
+        query 9 {
+            name "wrap"
+            parameters { binding 0 { name "input"; optional { scalar "u64"; }; }; }
+            result { named 8; }
+            specialize {
+                type { named 8; }
+                target 8
+                local 0 span="30..35" { type { optional { scalar "u64"; }; }; }
+            }
+        }
+    }"#;
+    for error in [
+        schema::parse_kdl(&format!("schema {declarations}")).unwrap_err(),
+        logical::parse_kdl(&format!("logical {declarations}")).unwrap_err(),
+        plan::parse_kdl(&format!("plan {declarations}")).unwrap_err(),
+    ] {
+        let diagnostic = match error {
+            Error::Schema(diagnostic)
+            | Error::Logical(diagnostic)
+            | Error::Plan(diagnostic) => diagnostic,
+            _ => panic!("expected a type diagnostic, got {error}"),
+        };
+        assert_eq!(
+            diagnostic.message,
+            "expected type MaybeKey, found optional<u64>"
+        );
+        assert_eq!(diagnostic.span, Some(30..35));
+    }
 }
 
 #[test]

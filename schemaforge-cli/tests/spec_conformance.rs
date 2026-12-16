@@ -46,6 +46,17 @@ fn optional_unique_keys_run_through_the_public_build() {
 }
 
 #[test]
+fn named_optionals_run_through_the_public_build() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/conformance/named_optionals");
+    generated_store_support::build_and_run_host(
+        &fixture,
+        "named_optionals",
+        "schemaforge",
+    );
+}
+
+#[test]
 fn sequence_terminal_sources_are_read_only() {
     let take = "from entry in Entry take entry";
     let source = format!(

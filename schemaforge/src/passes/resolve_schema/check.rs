@@ -434,7 +434,12 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 (binding.ty.value.clone(), ExprKind::Local(*id))
             }
             ExprKind::Literal(value) => (
-                self.literal_type(value, expected, &expr.span)?,
+                self.literal_type(
+                    value,
+                    expected,
+                    expr.value.ty.recorded(),
+                    &expr.span,
+                )?,
                 ExprKind::Literal(value.clone()),
             ),
             ExprKind::Body(body) => {
@@ -490,11 +495,13 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 )
             }
             ExprKind::Compute(compute) => {
-                let compute = self.compute(compute, expected, locals)?;
+                let result_hint = expected.or(expr.value.ty.recorded());
+                let compute = self.compute(compute, result_hint, locals)?;
                 let ty = compute_type(
                     &self.catalog,
                     &compute,
                     |value| (&value.value.ty, &value.span),
+                    result_hint,
                     &expr.span,
                 )?;
                 (ty, ExprKind::Compute(compute))
@@ -751,13 +758,25 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
                 locals,
             )?)),
             Compute::Some(value) => {
-                let element = match expected {
-                    Some(Type::Optional(element)) => Some(element.as_ref()),
-                    _ => None,
+                let element = if let Some(ty) = expected {
+                    self.catalog.optional_element(ty, &value.span)?
+                } else {
+                    None
                 };
                 Compute::Some(Box::new(
                     self.expression(value, element, locals)?,
                 ))
+            }
+            Compute::Specialize { target, value } => {
+                let base = self.catalog.specialization_base(target)?;
+                Compute::Specialize {
+                    target: target.clone(),
+                    value: Box::new(self.expression(
+                        value,
+                        Some(base),
+                        locals,
+                    )?),
+                }
             }
             Compute::EnumMember {
                 enumeration,
@@ -836,9 +855,7 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         b: &Expr<T>,
         locals: &mut Locals,
     ) -> Result<(Expr, Expr), Diagnostic> {
-        if (yields_literal(a) && !yields_literal(b))
-            || (is_none_literal(a) && !is_none_literal(b))
-        {
+        if prefer_right_type(a, b) {
             let b = self.expression(b, None, locals)?;
             let a = self.expression(a, Some(&b.value.ty), locals)?;
             Ok((a, b))
@@ -853,16 +870,19 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         &self,
         literal: &Literal,
         expected: Option<&Type>,
+        recorded: Option<&Type>,
         span: &Option<Range<usize>>,
     ) -> Result<Type, Diagnostic> {
         if matches!(literal, Literal::None) {
-            let Some(ty @ Type::Optional(_)) = expected else {
-                return Err(Diagnostic::new(
-                    "none requires a known optional type",
-                    span,
-                ));
-            };
-            return Ok(ty.clone());
+            if let Some(ty) = expected.or(recorded) {
+                if self.catalog.optional_element(ty, span)?.is_some() {
+                    return Ok(ty.clone());
+                }
+            }
+            return Err(Diagnostic::new(
+                "none requires a known optional type",
+                span,
+            ));
         }
         let scalar = match literal {
             Literal::Integer(_) | Literal::NegativeInteger(_) => {
@@ -979,19 +999,19 @@ fn always_returns(block: &Block<Statement>) -> bool {
     })
 }
 
-fn yields_literal<T: ExpressionType>(expr: &Expr<T>) -> bool {
-    match &expr.value.kind {
-        ExprKind::Literal(_) => true,
-        ExprKind::Body(body) => yields_literal(&body.result),
-        ExprKind::Compute(Compute::Some(value)) => yields_literal(value),
-        _ => false,
-    }
-}
-
-fn is_none_literal<T: ExpressionType>(expr: &Expr<T>) -> bool {
-    match &expr.value.kind {
-        ExprKind::Literal(Literal::None) => true,
-        ExprKind::Body(body) => is_none_literal(&body.result),
+fn prefer_right_type<T: ExpressionType>(
+    left: &Expr<T>,
+    right: &Expr<T>,
+) -> bool {
+    use ExprKind::{Body, Compute as Op, Literal as Lit};
+    match (&left.value.kind, &right.value.kind) {
+        (Body(body), _) => prefer_right_type(&body.result, right),
+        (_, Body(body)) => prefer_right_type(left, &body.result),
+        (Op(Compute::Some(a)), Op(Compute::Some(b))) => prefer_right_type(a, b),
+        (_, Lit(Literal::None)) => false,
+        (Lit(Literal::None), _) => true,
+        (Lit(_) | Op(Compute::Some(_)), Lit(_) | Op(Compute::Some(_))) => false,
+        (Lit(_) | Op(Compute::Some(_)), _) => true,
         _ => false,
     }
 }
@@ -1039,6 +1059,7 @@ pub(crate) fn compute_type<'b, V: 'b>(
     catalog: &Catalog,
     compute: &'b Compute<V>,
     type_and_span: impl Fn(&'b V) -> (&'b Type, &'b Span),
+    result_hint: Option<&Type>,
     span: &Span,
 ) -> Result<Type, Diagnostic> {
     let boolean = Type::Scalar(Scalar::Bool);
@@ -1090,7 +1111,17 @@ pub(crate) fn compute_type<'b, V: 'b>(
             boolean
         }
         Compute::Some(value) => {
+            if let Some(ty) = result_hint {
+                if let Some(element) = catalog.optional_element(ty, span)? {
+                    check(element, value)?;
+                    return Ok(ty.clone());
+                }
+            }
             Type::Optional(Box::new(type_and_span(value).0.clone()))
+        }
+        Compute::Specialize { target, value } => {
+            check(catalog.specialization_base(target)?, value)?;
+            Type::Named(target.value)
         }
         Compute::EnumMember {
             enumeration,
@@ -1109,17 +1140,17 @@ pub(crate) fn compute_type<'b, V: 'b>(
         }
         Compute::Require(value) => {
             let (ty, _) = type_and_span(value);
-            let Type::Optional(element) = ty else {
+            let Some(element) = catalog.optional_element(ty, span)? else {
                 return Err(Diagnostic::new(
                     "require expects an optional value",
                     span,
                 ));
             };
-            *element.clone()
+            element.clone()
         }
         Compute::Exists(value) => {
             if !matches!(
-                type_and_span(value).0,
+                catalog.underlying_type(type_and_span(value).0, span)?,
                 Type::Optional(_) | Type::Seq(_) | Type::Ref(_)
             ) {
                 return Err(Diagnostic::new(

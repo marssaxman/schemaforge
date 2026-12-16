@@ -12,3 +12,4 @@ mod verify;
 pub use kdl::{parse_kdl, print_kdl};
 pub use types::*;
 pub use verify::verify;
+pub(crate) use verify::verify_with_catalog;

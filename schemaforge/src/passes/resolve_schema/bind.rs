@@ -627,28 +627,39 @@ impl Binder<'_, '_> {
                         },
                     ));
                 }
-                if !matches!(&symbol.decl.value, ast::DeclKind::Type { ty, .. } if matches!(ty.value, ast::TypeKind::Record(_)))
-                {
-                    return Err(unsupported(
-                        "calls other than named record constructors",
-                        &callee.span,
-                    ));
-                }
+                let ast::DeclKind::Type { ty, .. } = &symbol.decl.value else {
+                    return Err(unsupported("this call target", &callee.span));
+                };
                 let [argument] = arguments.as_slice() else {
                     return Err(Diagnostic::new(
-                        "a record constructor takes one argument",
+                        "a type constructor takes one argument",
                         &expr.span,
                     ));
                 };
-                let ast::ExprKind::Record(fields) = &argument.value else {
-                    return Err(unsupported(
-                        "a constructor argument other than a field initializer",
-                        &argument.span,
-                    ));
-                };
-                ExprKind::Construct {
-                    record: with_span(name, symbol.id),
-                    fields: self.assignments(symbol, fields, scope)?,
+                match ty.value {
+                    ast::TypeKind::Record(_) => {
+                        let ast::ExprKind::Record(fields) = &argument.value
+                        else {
+                            return Err(unsupported(
+                                "a constructor argument other than a field initializer",
+                                &argument.span,
+                            ));
+                        };
+                        ExprKind::Construct {
+                            record: with_span(name, symbol.id),
+                            fields: self.assignments(symbol, fields, scope)?,
+                        }
+                    }
+                    ast::TypeKind::Enum(_) => {
+                        return Err(unsupported(
+                            "enum constructors",
+                            &callee.span,
+                        ));
+                    }
+                    _ => ExprKind::Compute(Compute::Specialize {
+                        target: with_span(name, symbol.id),
+                        value: Box::new(self.expression(argument, scope)?),
+                    }),
                 }
             }
             ast::ExprKind::Insert(insert) => {

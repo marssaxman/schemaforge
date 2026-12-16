@@ -7,6 +7,7 @@ use crate::ir::ast::Spanned;
 use crate::ir::plan::{
     self, DeclKind, Declaration, Statement, ValueKind, ValueOp,
 };
+use crate::ir::schema::catalog::Catalog;
 use crate::ir::schema::{
     Binding, Compute, DeclId, Diagnostic, Field, First, Let, Limit, LocalId,
     OrderKey, Rows, Scalar, SelectSource, SequenceEnd, Take, Type, Update,
@@ -20,19 +21,25 @@ use super::names::{
 use super::render::{self, span_literal, Visibility, ERROR_API};
 
 pub fn emit(plan: &plan::PlanIr) -> Result<String, Diagnostic> {
-    plan::verify(plan)?;
+    let catalog = plan::verify_with_catalog(plan)?;
     for decl in &plan.declarations {
         if let DeclKind::Specialization(base) = &decl.value.kind {
-            return Err(Diagnostic::new(
-                "Rust generation does not yet support named type specializations",
-                &base.span,
-            ));
+            if !matches!(
+                catalog.underlying_type(&base.value, &base.span)?,
+                Type::Optional(_)
+            ) {
+                return Err(Diagnostic::new(
+                    "Rust generation currently supports only optional type specializations",
+                    &base.span,
+                ));
+            }
         }
     }
-    Ok(Emitter::new(plan).library(plan))
+    Ok(Emitter::new(plan, catalog).library(plan))
 }
 
 struct Emitter<'a> {
+    catalog: Catalog<'a>,
     declarations: HashMap<DeclId, &'a Declaration>,
     opaques: Vec<DeclId>,
     opaque_dependencies: HashMap<DeclId, Vec<DeclId>>,
@@ -47,8 +54,9 @@ enum Precedence {
 }
 
 impl<'a> Emitter<'a> {
-    fn new(plan: &'a plan::PlanIr) -> Self {
+    fn new(plan: &'a plan::PlanIr, catalog: Catalog<'a>) -> Self {
         let mut emitter = Self {
+            catalog,
             declarations: plan
                 .declarations
                 .iter()
@@ -68,7 +76,9 @@ impl<'a> Emitter<'a> {
             for decl in &plan.declarations {
                 let id = decl.value.id;
                 let ty = match decl.value.kind {
-                    DeclKind::Record(_) => Type::Named(id),
+                    DeclKind::Record(_) | DeclKind::Specialization(_) => {
+                        Type::Named(id)
+                    }
                     DeclKind::Table(_) => Type::Row(id),
                     _ => continue,
                 };
@@ -92,7 +102,7 @@ impl<'a> Emitter<'a> {
         visited: &mut HashSet<DeclId>,
         opaques: &mut HashSet<DeclId>,
     ) {
-        match ty {
+        match self.underlying_type(ty) {
             Type::Opaque(id) => {
                 opaques.insert(*id);
             }
@@ -157,8 +167,11 @@ impl<'a> Emitter<'a> {
                 DeclKind::Opaque
                 | DeclKind::Proc { .. }
                 | DeclKind::Query { .. } => {}
-                DeclKind::Specialization(_) => {
-                    unreachable!("emit checks for named type specializations")
+                DeclKind::Specialization(base) => {
+                    let name = ident(&decl.name.value);
+                    let parameters = type_arguments(self.opaques_in(decl.id));
+                    let base = self.ty(&base.value);
+                    writeln!(out, "#[allow(non_camel_case_types)]\npub type {name}{parameters} = {base};\n").unwrap();
                 }
             }
         }
@@ -670,6 +683,7 @@ impl<'a> Emitter<'a> {
         failure: &str,
         invalid: &impl Fn(DeclId, &str) -> Option<String>,
     ) -> String {
+        let ty = self.underlying_type(ty);
         match ty {
             Type::Ref(id) => invalid(*id, value).map_or_else(String::new, |condition| {
                 format!("{indent}if {condition} {{\n{indent}    return Err({failure});\n{indent}}}\n")
@@ -794,7 +808,12 @@ impl<'a> Emitter<'a> {
                 .collect::<Vec<_>>();
             let presence = key
                 .iter()
-                .filter(|field| matches!(field.ty.value, Type::Optional(_)))
+                .filter(|field| {
+                    matches!(
+                        self.underlying_type(&field.ty.value),
+                        Type::Optional(_)
+                    )
+                })
                 .map(|field| {
                     let field = ident(&field.name.value);
                     format!(
@@ -1031,7 +1050,8 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
                 let value = format!("__sf_row.{}", ident(&field.name.value));
-                if matches!(&field.ty.value, Type::Optional(inner) if **inner == Type::Ref(removed))
+                if matches!(self.underlying_type(&field.ty.value), Type::Optional(inner)
+                    if *self.underlying_type(inner) == Type::Ref(removed))
                 {
                     writeln!(checks, "                    if {value}.is_some_and(|id| __sf_removed_ids.contains(&id)) {{ {value} = None; }}").unwrap();
                 } else {
@@ -1340,6 +1360,9 @@ impl<'a> Emitter<'a> {
                     }
                     Compute::Not(value) => format!("!({})", render(value)),
                     Compute::Some(value) => format!("Some({})", render(value)),
+                    Compute::Specialize { value, .. } => {
+                        format!("::core::convert::identity({})", render(value))
+                    }
                     Compute::EnumMember { enumeration, member } => {
                         format!("{}::{}", self.ty(&Type::Named(enumeration.value)), ident(&member.value))
                     }
@@ -1389,11 +1412,11 @@ impl<'a> Emitter<'a> {
                         render(value),
                         span_literal(&op.span)
                     ),
-                    Compute::Exists(value) => match value.value.ty {
+                    Compute::Exists(value) => match self.underlying_type(&value.value.ty) {
                         Type::Seq(_) => format!("!({}).is_empty()", render(value)),
                         Type::Optional(_) => format!("({}).is_some()", render(value)),
                         Type::Ref(table) => {
-                            let exists = self.reference_exists(table, "__sf_reference");
+                            let exists = self.reference_exists(*table, "__sf_reference");
                             format!("{{ let __sf_reference = {}; {exists} }}", render(value))
                         }
                         _ => unreachable!("verified exists operand"),
@@ -1595,6 +1618,12 @@ impl<'a> Emitter<'a> {
             }
             Type::Ref(table) => ref_type(*table),
         }
+    }
+
+    fn underlying_type<'ty>(&'ty self, ty: &'ty Type) -> &'ty Type {
+        self.catalog
+            .underlying_type(ty, &None)
+            .expect("verified plan type")
     }
 }
 
