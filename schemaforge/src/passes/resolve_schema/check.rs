@@ -1001,6 +1001,17 @@ impl Locals {
                 &binding.span,
             ));
         }
+        if let Some(previous) = self
+            .visible
+            .values()
+            .find(|local| local.name.value == binding.value.name.value)
+        {
+            return Err(Diagnostic::new(
+                "duplicate binding name",
+                &binding.value.name.span,
+            )
+            .with_related(&previous.name.span));
+        }
         self.visible.insert(binding.value.id, binding.value.clone());
         Ok(())
     }

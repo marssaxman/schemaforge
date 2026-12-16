@@ -135,6 +135,13 @@ fn rejects_invalid_values_at_the_schema_kdl_boundary() {
             630..636,
             None,
         ),
+        (
+            r#"name "value" span="544..549""#,
+            r#"name "delta" span="544..549""#,
+            "duplicate binding name",
+            544..549,
+            Some(462..467),
+        ),
     ] {
         let input = DECLARATIONS_AND_VALUES.replacen(original, malformed, 1);
         let error = (pass.run)(&input).unwrap_err();
@@ -151,6 +158,18 @@ fn rejects_invalid_values_at_the_schema_kdl_boundary() {
             "for {malformed}"
         );
     }
+}
+
+#[test]
+fn permits_reusing_a_binding_name_after_its_scope_ends() {
+    let pass = find_pass("lower-logical").unwrap();
+    // The inner `value` leaves scope before the outer `let` binds its result.
+    let input = DECLARATIONS_AND_VALUES.replacen(
+        r#"name "amount" span="507..513""#,
+        r#"name "value" span="507..512""#,
+        1,
+    );
+    (pass.run)(&input).unwrap();
 }
 
 fn lower(source: &str) -> logical::LogicalIr {
