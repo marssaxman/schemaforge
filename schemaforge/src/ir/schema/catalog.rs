@@ -1,4 +1,4 @@
-//! Declaration and type rules shared by the schema and logical boundaries.
+//! Declaration and type rules shared by the schema, logical, and plan IRs.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -13,6 +13,7 @@ type Span = Option<Range<usize>>;
 pub(crate) enum DataKind<'a> {
     Record(&'a [Spanned<Field>]),
     Enum(&'a [Name]),
+    Specialization(&'a Spanned<Type>),
     Opaque,
     Table(&'a [Spanned<Field>]),
     Query(&'a [Spanned<Binding>], &'a Spanned<Type>),
@@ -52,7 +53,11 @@ impl<'a> Catalog<'a> {
 
         let catalog = Self { declarations };
         for &id in &order {
-            catalog.check_fields(&catalog.declarations[&id])?;
+            let entry = &catalog.declarations[&id];
+            if let DataKind::Specialization(base) = entry.kind {
+                catalog.valid_type(&base.value, &base.span)?;
+            }
+            catalog.check_fields(entry)?;
         }
         let mut visited = HashSet::new();
         let mut active = HashSet::new();
@@ -126,8 +131,12 @@ impl<'a> Catalog<'a> {
             Type::Scalar(_) => {}
             Type::Named(id) => {
                 let decl = self.lookup(*id, span)?;
-                if !matches!(decl.kind, DataKind::Record(_) | DataKind::Enum(_))
-                {
+                if !matches!(
+                    decl.kind,
+                    DataKind::Record(_)
+                        | DataKind::Enum(_)
+                        | DataKind::Specialization(_)
+                ) {
                     return Err(Diagnostic::new(
                         format!(
                             "{} is not a named value type",
@@ -180,27 +189,57 @@ impl<'a> Catalog<'a> {
         if !active.insert(id) {
             return Err(Diagnostic::new("cyclic value type definition", span));
         }
-        if let DataKind::Record(fields) | DataKind::Table(fields) =
-            self.lookup(id, span)?.kind
-        {
-            for field in fields {
-                let mut ty = &field.value.ty.value;
-                while let Type::Seq(element) | Type::Optional(element) = ty {
-                    ty = element;
-                }
-                if let Type::Named(next) | Type::Row(next) = ty {
-                    self.check_containment(
-                        *next,
-                        &field.value.ty.span,
+        match self.lookup(id, span)?.kind {
+            DataKind::Record(fields) | DataKind::Table(fields) => {
+                for field in fields {
+                    self.check_type_containment(
+                        &field.value.ty,
                         visited,
                         active,
                     )?;
                 }
             }
+            DataKind::Specialization(base) => {
+                self.check_type_containment(base, visited, active)?;
+            }
+            _ => {}
         }
         active.remove(&id);
         visited.insert(id);
         Ok(())
+    }
+
+    fn check_type_containment(
+        &self,
+        ty: &Spanned<Type>,
+        visited: &mut HashSet<DeclId>,
+        active: &mut HashSet<DeclId>,
+    ) -> Result<(), Diagnostic> {
+        let mut nested = &ty.value;
+        while let Type::Seq(element) | Type::Optional(element) = nested {
+            nested = element;
+        }
+        if let Type::Named(id) | Type::Row(id) = *nested {
+            self.check_containment(id, &ty.span, visited, active)?;
+        }
+        Ok(())
+    }
+
+    /// Follow defining types at the outer level, retaining the declared types
+    /// of elements and fields. The catalog has already checked for cycles.
+    pub fn underlying_type<'ty>(
+        &'ty self,
+        mut ty: &'ty Type,
+        span: &Span,
+    ) -> Result<&'ty Type, Diagnostic> {
+        while let Type::Named(id) = *ty {
+            let DataKind::Specialization(base) = self.lookup(id, span)?.kind
+            else {
+                break;
+            };
+            ty = &base.value;
+        }
+        Ok(ty)
     }
 
     fn lookup(
@@ -336,7 +375,7 @@ impl<'a> Catalog<'a> {
         ty: &Type,
         span: &Span,
     ) -> Result<(), Diagnostic> {
-        match ty {
+        match self.underlying_type(ty, span)? {
             Type::Row(_) => {
                 Err(Diagnostic::new("table rows do not support equality", span))
             }

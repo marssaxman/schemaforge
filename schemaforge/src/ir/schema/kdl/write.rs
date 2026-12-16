@@ -33,6 +33,10 @@ fn declaration(value: &Spanned<Declaration>) -> KdlNode {
             children.extend(members.iter().map(name));
             "enum"
         }
+        DeclKind::Specialization(base) => {
+            children.push(declared_type(base));
+            "specialization"
+        }
         DeclKind::Opaque => "opaque",
         DeclKind::Table(table) => {
             children.extend(write_table(table));
@@ -79,7 +83,7 @@ pub(in crate::ir) fn name(value: &Name) -> KdlNode {
 pub(in crate::ir) fn type_node(ty: &Type) -> KdlNode {
     match ty {
         Type::Scalar(scalar) => atom("scalar", scalar.name()),
-        Type::Named(record) => id("named", record.0),
+        Type::Named(declaration) => id("named", declaration.0),
         Type::Opaque(opaque) => id("opaque", opaque.0),
         Type::Row(table) => id("row", table.0),
         Type::Ref(table) => id("ref", table.0),
@@ -88,7 +92,7 @@ pub(in crate::ir) fn type_node(ty: &Type) -> KdlNode {
     }
 }
 
-fn declared_type(value: &Spanned<Type>) -> KdlNode {
+pub(in crate::ir) fn declared_type(value: &Spanned<Type>) -> KdlNode {
     with_span(type_node(&value.value), value.span.as_ref())
 }
 

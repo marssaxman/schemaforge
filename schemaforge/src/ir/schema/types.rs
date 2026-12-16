@@ -107,6 +107,8 @@ pub struct Declaration<T: ExpressionType = Type> {
 pub enum DeclKind<T: ExpressionType = Type> {
     Record(Vec<Spanned<Field>>),
     Enum(Vec<Name>),
+    /// A distinct named type with its immediate defining type.
+    Specialization(Spanned<Type>),
     Opaque,
     Table(Table),
     Proc {

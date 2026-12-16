@@ -15,6 +15,7 @@ pub fn check_effects(schema: &SchemaIr) -> Result<(), Diagnostic> {
             DeclKind::Proc { body, .. } => block(body)?,
             DeclKind::Record(_)
             | DeclKind::Enum(_)
+            | DeclKind::Specialization(_)
             | DeclKind::Table(_)
             | DeclKind::Opaque => (),
         }

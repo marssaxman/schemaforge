@@ -78,6 +78,9 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
             let kind = match &decl.value.kind {
                 DeclKind::Record(fields) => DataKind::Record(fields),
                 DeclKind::Enum(members) => DataKind::Enum(members),
+                DeclKind::Specialization(base) => {
+                    DataKind::Specialization(base)
+                }
                 DeclKind::Opaque => DataKind::Opaque,
                 DeclKind::Table(table) => DataKind::Table(&table.fields),
                 DeclKind::Proc { parameters, .. } => DataKind::Proc(parameters),
@@ -111,7 +114,10 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
     fn check_declarations(&self) -> Result<(), Diagnostic> {
         for decl in &self.schema.declarations {
             match &decl.value.kind {
-                DeclKind::Record(_) | DeclKind::Enum(_) | DeclKind::Opaque => {}
+                DeclKind::Record(_)
+                | DeclKind::Enum(_)
+                | DeclKind::Specialization(_)
+                | DeclKind::Opaque => {}
                 DeclKind::Table(table) => {
                     self.catalog.check_unique(&table.fields, &table.unique)?
                 }
@@ -154,6 +160,9 @@ impl<'a, T: TypeSlot> Checker<'a, T> {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DeclKind::Record(fields.clone()),
             DeclKind::Enum(members) => DeclKind::Enum(members.clone()),
+            DeclKind::Specialization(base) => {
+                DeclKind::Specialization(base.clone())
+            }
             DeclKind::Opaque => DeclKind::Opaque,
             DeclKind::Table(fields) => DeclKind::Table(fields.clone()),
             DeclKind::Proc {

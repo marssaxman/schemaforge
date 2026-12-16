@@ -21,6 +21,14 @@ use super::render::{self, span_literal, Visibility, ERROR_API};
 
 pub fn emit(plan: &plan::PlanIr) -> Result<String, Diagnostic> {
     plan::verify(plan)?;
+    for decl in &plan.declarations {
+        if let DeclKind::Specialization(base) = &decl.value.kind {
+            return Err(Diagnostic::new(
+                "Rust generation does not yet support named type specializations",
+                &base.span,
+            ));
+        }
+    }
     Ok(Emitter::new(plan).library(plan))
 }
 
@@ -149,6 +157,9 @@ impl<'a> Emitter<'a> {
                 DeclKind::Opaque
                 | DeclKind::Proc { .. }
                 | DeclKind::Query { .. } => {}
+                DeclKind::Specialization(_) => {
+                    unreachable!("emit checks for named type specializations")
+                }
             }
         }
         if has_identities {
@@ -351,6 +362,7 @@ impl<'a> Emitter<'a> {
                 DeclKind::Opaque
                 | DeclKind::Record(_)
                 | DeclKind::Enum(_)
+                | DeclKind::Specialization(_)
                 | DeclKind::Table(_) => {}
             }
         }

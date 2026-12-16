@@ -16,6 +16,7 @@ pub fn verify(plan: &PlanIr) -> Result<(), Diagnostic> {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
             DeclKind::Enum(members) => DataKind::Enum(members),
+            DeclKind::Specialization(base) => DataKind::Specialization(base),
             DeclKind::Opaque => DataKind::Opaque,
             DeclKind::Table(layout) => DataKind::Table(&layout.slots),
             DeclKind::Proc { parameters, .. } => DataKind::Proc(parameters),
@@ -63,9 +64,10 @@ struct Scope {
 impl Verifier<'_> {
     fn declaration(&self, kind: &DeclKind) -> Result<(), Diagnostic> {
         match kind {
-            DeclKind::Record(_) | DeclKind::Enum(_) | DeclKind::Opaque => {
-                Ok(())
-            }
+            DeclKind::Record(_)
+            | DeclKind::Enum(_)
+            | DeclKind::Specialization(_)
+            | DeclKind::Opaque => Ok(()),
             DeclKind::Table(layout) => {
                 for clause in &layout.unique {
                     if clause.value.is_empty() {

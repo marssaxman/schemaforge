@@ -48,7 +48,10 @@ impl Binder<'_, '_> {
         let kind = match &decl.value {
             ast::DeclKind::Type { ty, .. } => match &ty.value {
                 ast::TypeKind::Enum(members) => DeclKind::Enum(members.clone()),
-                _ => DeclKind::Record(self.record_type(ty)?),
+                ast::TypeKind::Record(fields) => {
+                    DeclKind::Record(self.record_type(fields)?)
+                }
+                _ => DeclKind::Specialization(self.ty(ty)?),
             },
             ast::DeclKind::Table { members, .. } => DeclKind::Table(Table {
                 fields: self.table_fields(id, members)?,
@@ -119,14 +122,8 @@ impl Binder<'_, '_> {
 
     fn record_type(
         &self,
-        ty: &ast::Type,
+        fields: &[ast::TypedName],
     ) -> Result<Vec<Spanned<Field>>, Diagnostic> {
-        let ast::TypeKind::Record(fields) = &ty.value else {
-            return Err(unsupported(
-                "type definitions other than records",
-                &ty.span,
-            ));
-        };
         let mut names = HashMap::new();
         fields
             .iter()
@@ -1020,7 +1017,7 @@ impl Binder<'_, '_> {
             ast::DeclKind::Type { ty, .. } => {
                 let ast::TypeKind::Record(fields) = &ty.value else {
                     return Err(unsupported(
-                        "type definitions other than records",
+                        "field lookup through this type definition",
                         &ty.span,
                     ));
                 };

@@ -67,6 +67,9 @@ impl Planner {
             logical::DeclKind::Enum(members) => {
                 plan::DeclKind::Enum(members.clone())
             }
+            logical::DeclKind::Specialization(base) => {
+                plan::DeclKind::Specialization(base.clone())
+            }
             logical::DeclKind::Opaque => plan::DeclKind::Opaque,
             logical::DeclKind::Table(_) => {
                 plan::DeclKind::Table(self.layouts[&input.value.id].clone())

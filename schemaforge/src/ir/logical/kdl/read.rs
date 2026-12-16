@@ -3,10 +3,10 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use crate::ir::ast::Spanned;
 use crate::ir::kdl::{wrapper, Node};
 use crate::ir::schema::kdl::read::{
-    binding, field, id, integer_literal, name, parameters, plain_type,
-    read_call, read_compute, read_filter, read_if, read_just_one, read_let,
-    read_rows, read_selector, read_table, read_take, reference, result_type,
-    table,
+    binding, declared_type, field, id, integer_literal, name, parameters,
+    plain_type, read_call, read_compute, read_filter, read_if, read_just_one,
+    read_let, read_rows, read_selector, read_table, read_take, reference,
+    result_type, table,
 };
 use crate::ir::schema::kdl::read::{
     read_bulk, read_expression_body, read_first, read_order, read_selection,
@@ -43,6 +43,9 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
         "enum" => DeclKind::Enum(node.children(name)?),
+        "specialization" => {
+            DeclKind::Specialization(node.child(declared_type)?)
+        }
         "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {

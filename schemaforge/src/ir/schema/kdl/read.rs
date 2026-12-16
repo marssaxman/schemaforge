@@ -55,6 +55,9 @@ fn declaration(raw: &KdlNode) -> Result<Spanned<Declaration>, Error> {
     let kind = match node.tag {
         "record" => DeclKind::Record(node.children(field)?),
         "enum" => DeclKind::Enum(node.children(name)?),
+        "specialization" => {
+            DeclKind::Specialization(node.child(declared_type)?)
+        }
         "opaque" => DeclKind::Opaque,
         "table" => DeclKind::Table(read_table(&mut node)?),
         "proc" => DeclKind::Proc {
@@ -100,7 +103,9 @@ pub(in crate::ir) fn plain_type(raw: &KdlNode) -> Result<Type, Error> {
     node.plain(ty)
 }
 
-fn declared_type(raw: &KdlNode) -> Result<Spanned<Type>, Error> {
+pub(in crate::ir) fn declared_type(
+    raw: &KdlNode,
+) -> Result<Spanned<Type>, Error> {
     let mut node = Node::new(raw)?;
     let ty = read_type(&mut node)?;
     node.finish(ty)

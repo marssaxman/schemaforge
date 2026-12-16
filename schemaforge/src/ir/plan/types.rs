@@ -25,6 +25,7 @@ pub struct Declaration {
 pub enum DeclKind {
     Record(Vec<Spanned<Field>>),
     Enum(Vec<Name>),
+    Specialization(Spanned<Type>),
     Opaque,
     Table(VectorLayout),
     Proc {

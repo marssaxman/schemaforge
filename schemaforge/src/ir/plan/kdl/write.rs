@@ -5,8 +5,8 @@ use kdl::{KdlDocument, KdlNode};
 use crate::ir::ast::Spanned;
 use crate::ir::kdl::{node, with_children, with_span};
 use crate::ir::schema::kdl::write::{
-    binding, compute_parts, field, id, name, result_type, table, type_node,
-    write_call, write_filter, write_if, write_just_one, write_let,
+    binding, compute_parts, declared_type, field, id, name, result_type, table,
+    type_node, write_call, write_filter, write_if, write_just_one, write_let,
     write_literal, write_rows, write_selector, write_take, write_unique,
 };
 use crate::ir::schema::kdl::write::{
@@ -40,6 +40,10 @@ fn declaration(decl: &Spanned<Declaration>) -> KdlNode {
         DeclKind::Enum(members) => {
             children.extend(members.iter().map(name));
             "enum"
+        }
+        DeclKind::Specialization(base) => {
+            children.push(declared_type(base));
+            "specialization"
         }
         DeclKind::Opaque => "opaque",
         DeclKind::Table(layout) => {

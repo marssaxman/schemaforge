@@ -19,6 +19,7 @@ pub fn verify(ir: &LogicalIr) -> Result<(), Diagnostic> {
         let kind = match &decl.value.kind {
             DeclKind::Record(fields) => DataKind::Record(fields),
             DeclKind::Enum(members) => DataKind::Enum(members),
+            DeclKind::Specialization(base) => DataKind::Specialization(base),
             DeclKind::Opaque => DataKind::Opaque,
             DeclKind::Table(table) => DataKind::Table(&table.fields),
             DeclKind::Proc { parameters, .. } => DataKind::Proc(parameters),
@@ -61,9 +62,10 @@ impl Verifier<'_> {
         decl: &Spanned<Declaration>,
     ) -> Result<(), Diagnostic> {
         match &decl.value.kind {
-            DeclKind::Record(_) | DeclKind::Enum(_) | DeclKind::Opaque => {
-                Ok(())
-            }
+            DeclKind::Record(_)
+            | DeclKind::Enum(_)
+            | DeclKind::Specialization(_)
+            | DeclKind::Opaque => Ok(()),
             DeclKind::Table(table) => {
                 self.catalog.check_unique(&table.fields, &table.unique)
             }

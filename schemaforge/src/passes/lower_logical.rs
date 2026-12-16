@@ -23,6 +23,9 @@ fn declaration(
             ir::DeclKind::Record(fields.clone())
         }
         schema::DeclKind::Enum(members) => ir::DeclKind::Enum(members.clone()),
+        schema::DeclKind::Specialization(base) => {
+            ir::DeclKind::Specialization(base.clone())
+        }
         schema::DeclKind::Opaque => ir::DeclKind::Opaque,
         schema::DeclKind::Table(fields) => ir::DeclKind::Table(fields.clone()),
         schema::DeclKind::Proc {
