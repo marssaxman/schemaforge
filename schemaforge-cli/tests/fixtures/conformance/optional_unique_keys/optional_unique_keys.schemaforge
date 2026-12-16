@@ -1,0 +1,30 @@
+dialect 1;
+schema optional_unique_keys;
+
+table Entry {
+  id: u64,
+  single: optional<u64>,
+  cohort: u64,
+  region: optional<u64>,
+  revision: optional<optional<u64>>,
+  unique (single),
+  unique (cohort, region, revision),
+}
+
+proc register(id: u64, single: optional<u64>, cohort: u64,
+              region: optional<u64>, revision: optional<optional<u64>>) {
+  insert Entry { id = id, single = single, cohort = cohort, region = region, revision = revision };
+}
+
+proc change_keys(id: u64, single: optional<u64>,
+                 region: optional<u64>, revision: optional<optional<u64>>) {
+  update just_one entry in Entry
+    where entry.id == id
+    set single = single, region = region, revision = revision;
+}
+
+query entry_at(id: u64) -> optional<Entry> {
+  from entry in Entry
+  where entry.id == id
+  select maybe_one entry
+}

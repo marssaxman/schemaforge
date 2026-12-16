@@ -1,0 +1,85 @@
+dialect 1;
+schema count_and_exists;
+
+table Entry { identity id, score: u64 }
+
+proc add(score: u64) -> ref<Entry> {
+  let id = insert Entry { score = score };
+  return id;
+}
+
+proc remove(id: ref<Entry>) {
+  delete just_one entry in Entry where entry.id == id;
+}
+
+query count_entries(minimum: u64) -> u64 {
+  from entry in Entry where entry.score >= minimum count
+}
+
+query any_entries() -> bool {
+  from Entry exists
+}
+
+query count_fives(numbers: seq<u64>) -> u64 {
+  from n in numbers where n == 5 count
+}
+
+query has_five(numbers: seq<u64>) -> bool {
+  from n in numbers where n == 5 exists
+}
+
+query count_all(numbers: seq<u64>) -> u64 {
+  from numbers count
+}
+
+query count_value(numbers: seq<u64>) -> u64 {
+  count(numbers)
+}
+
+query exists_value(numbers: seq<u64>) -> bool {
+  exists numbers
+}
+
+query keep_fives(numbers: seq<u64>) -> seq<u64> {
+  from n in numbers where n == 5 select n
+}
+
+query count_from_call(numbers: seq<u64>) -> u64 {
+  from keep_fives(numbers) count
+}
+
+query exists_from_pipeline(numbers: seq<u64>) -> bool {
+  from n in (from n in numbers where n >= 2 select n) where n == 5 exists
+}
+
+query checked_count(numbers: seq<u64>) -> u64 {
+  from n in numbers where n - 1 > 0 count
+}
+
+query checked_exists(numbers: seq<u64>) -> bool {
+  from n in numbers where n - 1 > 0 exists
+}
+
+query count_projected(numbers: seq<u64>) -> u64 {
+  count(from n in numbers select n - 1)
+}
+
+query exists_projected(numbers: seq<u64>) -> bool {
+  exists (from n in numbers select n - 1)
+}
+
+query exists_from_checked_pipeline(numbers: seq<u64>) -> bool {
+  from (from n in numbers select n - 1) exists
+}
+
+query exists_ref(id: ref<Entry>) -> bool {
+  exists id
+}
+
+query exists_optional_ref(id: optional<ref<Entry>>) -> bool {
+  exists id
+}
+
+query exists_required_ref(id: optional<ref<Entry>>) -> bool {
+  exists (require id)
+}

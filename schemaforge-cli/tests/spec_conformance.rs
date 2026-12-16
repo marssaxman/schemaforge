@@ -35,6 +35,17 @@ fn count_and_exists_run_through_the_public_build() {
 }
 
 #[test]
+fn optional_unique_keys_run_through_the_public_build() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/conformance/optional_unique_keys");
+    generated_store_support::build_and_run_host(
+        &fixture,
+        "optional_unique_keys",
+        "schemaforge",
+    );
+}
+
+#[test]
 fn sequence_terminal_sources_are_read_only() {
     let take = "from entry in Entry take entry";
     let source = format!(

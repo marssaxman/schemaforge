@@ -771,20 +771,31 @@ impl<'a> Emitter<'a> {
         writeln!(out, "    fn {}(rows: &[{}], edit: Option<(usize, usize)>) -> Result<(), Error> {{", unique_check_name(table), self.ty(&Type::Row(table))).unwrap();
         out.push_str("        for (index, row) in rows.iter().enumerate() {\n            for previous in &rows[..index] {\n");
         for clause in &layout.unique {
-            let fields = clause
+            let key = clause
                 .value
                 .iter()
-                .map(|slot| &self.slot(table, slot.value).name.value)
+                .map(|slot| self.slot(table, slot.value))
                 .collect::<Vec<_>>();
-            let comparisons = fields
+            let fields = key
                 .iter()
-                .map(|field| {
-                    let field = ident(field);
-                    format!("previous.{field} == row.{field}")
-                })
+                .map(|field| &field.name.value)
                 .collect::<Vec<_>>();
-            writeln!(out, "                if {} {{", comparisons.join(" && "))
-                .unwrap();
+            let presence = key
+                .iter()
+                .filter(|field| matches!(field.ty.value, Type::Optional(_)))
+                .map(|field| {
+                    let field = ident(&field.name.value);
+                    format!(
+                        "row.{field}.is_some() && previous.{field}.is_some()"
+                    )
+                });
+            let comparisons = fields.iter().map(|field| {
+                let field = ident(field);
+                format!("previous.{field} == row.{field}")
+            });
+            let conflict =
+                presence.chain(comparisons).collect::<Vec<_>>().join(" && ");
+            writeln!(out, "                if {conflict} {{").unwrap();
             writeln!(out, "                    return Err(Error::Unique {{ table: {name:?}, fields: &{fields:?}, edit, constraint: {} }});", span_literal(&clause.span)).unwrap();
             out.push_str("                }\n");
         }
